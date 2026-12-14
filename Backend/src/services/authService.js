@@ -116,7 +116,8 @@ async function login({ identifier, password, userAgent }) {
     await argon2.verify(await dummyHash(), password).catch(() => {});
     throw invalidCredentials();
   }
-  const ok = await argon2.verify(user.passwordHash, password);
+  // A malformed stored hash (e.g. a disabled account) counts as a wrong password.
+  const ok = await argon2.verify(user.passwordHash, password).catch(() => false);
   if (!ok) throw invalidCredentials();
   return issueSession(user, userAgent);
 }
