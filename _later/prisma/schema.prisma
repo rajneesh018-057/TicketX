@@ -1,0 +1,127 @@
+// TicketX data model.
+// Money is stored in minor units (paise for INR).
+//
+// Two guarantees are not expressible in Prisma and live as raw SQL in the
+// init migration (prisma/migrations/*_init/migration.sql):
+//   - booking_seats_one_active_per_seat: a seat belongs to at most one active booking
+//   - payments_one_success_per_booking:  a booking is charged successfully at most once
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum SeatStatus {
+  AVAILABLE
+  BOOKED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  EXPIRED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+model Show {
+  id         Int       @id @default(autoincrement())
+  title      String
+  venue      String
+  startsAt   DateTime  @map("starts_at") @db.Timestamptz
+  priceMinor Int       @map("price_minor")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  seats      Seat[]
+  bookings   Booking[]
+
+  @@map("shows")
+}
+
+model Seat {
+  id           Int           @id @default(autoincrement())
+  showId       Int           @map("show_id")
+  rowLabel     String        @map("row_label")
+  seatNumber   Int           @map("seat_number")
+  // Only the permanent state lives here. Temporary holds live in Redis
+  // (fast path) and in booking_seats (source of truth).
+  status       SeatStatus    @default(AVAILABLE)
+  show         Show          @relation(fields: [showId], references: [id], onDelete: Cascade)
+  bookingSeats BookingSeat[]
+
+  @@unique([showId, rowLabel, seatNumber])
+  @@map("seats")
+}
+
+model Booking {
+  id          String        @id @db.Uuid
+  showId      Int           @map("show_id")
+  userId      String        @map("user_id")
+  status      BookingStatus
+  amountMinor Int           @map("amount_minor")
+  expiresAt   DateTime      @map("expires_at") @db.Timestamptz
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  show        Show          @relation(fields: [showId], references: [id])
+  seats       BookingSeat[]
+  payments    Payment[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, expiresAt])
+  @@map("bookings")
+}
+
+model BookingSeat {
+  bookingId String  @map("booking_id") @db.Uuid
+  seatId    Int     @map("seat_id")
+  // TRUE while the booking is PENDING or CONFIRMED.
+  active    Boolean @default(true)
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  seat      Seat    @relation(fields: [seatId], references: [id])
+
+  @@id([bookingId, seatId])
+  @@map("booking_seats")
+}
+
+model Payment {
+  id            String        @id @default(uuid()) @db.Uuid
+  bookingId     String        @map("booking_id") @db.Uuid
+  status        PaymentStatus
+  amountMinor   Int           @map("amount_minor")
+  providerRef   String?       @map("provider_ref")
+  refundRef     String?       @map("refund_ref")
+  failureReason String?       @map("failure_reason")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  refundedAt    DateTime?     @map("refunded_at") @db.Timestamptz
+  booking       Booking       @relation(fields: [bookingId], references: [id])
+
+  @@index([bookingId])
+  @@map("payments")
+}
+
+model IdempotencyKey {
+  userId       String            @map("user_id")
+  key          String
+  requestHash  String            @map("request_hash")
+  status       IdempotencyStatus
+  responseCode Int?              @map("response_code")
+  responseBody Json?             @map("response_body")
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  @@id([userId, key])
+  @@map("idempotency_keys")
+}

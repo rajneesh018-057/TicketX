@@ -1,0 +1,41 @@
+# Local infrastructure for TicketX.
+#
+#   docker compose up -d                      -> Redis only (use with Supabase)
+#   docker compose --profile localdb up -d    -> Redis + a local Postgres (offline dev)
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: ticketx-redis
+    ports:
+      - "6381:6379"   # 6381 on the host to avoid clashing with other local Redis instances
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: ticketx-postgres
+    profiles: ["localdb"]
+    environment:
+      POSTGRES_USER: ticketx
+      POSTGRES_PASSWORD: ticketx
+      POSTGRES_DB: ticketx
+    ports:
+      - "5433:5432"   # 5433 on the host to avoid clashing with a locally installed Postgres
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketx"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  redis-data:
+  pg-data:

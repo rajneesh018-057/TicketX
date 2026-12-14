@@ -1,0 +1,142 @@
+// TicketX data model.
+//   Auth:    users, refresh_tokens
+//   Phase 1: shows, seats
+//   Phase 2: bookings, booking_seats
+// Money is stored in minor units (paise for INR).
+//
+// Some rules can't be written in Prisma and live as hand-written SQL in the
+// migrations:
+//   - booking_seats_one_active_per_seat: a seat belongs to at most one active booking
+//   - Row Level Security on every table (blocks Supabase's public Data API)
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String         @id @default(uuid()) @db.Uuid
+  // Both stored lowercase so uniqueness is case-insensitive.
+  email         String         @unique
+  username      String         @unique
+  passwordHash  String         @map("password_hash")
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  refreshTokens RefreshToken[]
+  bookings      Booking[]
+
+  @@map("users")
+}
+
+// One row per issued refresh token. Only a SHA-256 hash of the token is stored.
+// Tokens are rotated on every use: the old row is revoked and points to its
+// replacement. Presenting a revoked token means it was stolen and replayed,
+// so every session of that user is revoked.
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  userAgent    String?   @map("user_agent")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// ---------------------------------------------------------------------------
+// Shows and seats
+// ---------------------------------------------------------------------------
+
+enum SeatStatus {
+  AVAILABLE
+  BOOKED
+}
+
+model Show {
+  id         Int      @id @default(autoincrement())
+  title      String
+  venue      String
+  startsAt   DateTime @map("starts_at") @db.Timestamptz
+  priceMinor Int      @map("price_minor")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  seats      Seat[]
+  bookings   Booking[]
+
+  @@map("shows")
+}
+
+model Seat {
+  id           Int           @id @default(autoincrement())
+  showId       Int           @map("show_id")
+  rowLabel     String        @map("row_label")
+  seatNumber   Int           @map("seat_number")
+  // Permanent state only: BOOKED once paid for. Temporary holds are
+  // tracked through active booking_seats rows.
+  status       SeatStatus    @default(AVAILABLE)
+  show         Show          @relation(fields: [showId], references: [id], onDelete: Cascade)
+  bookingSeats BookingSeat[]
+
+  @@unique([showId, rowLabel, seatNumber])
+  @@map("seats")
+}
+
+// ---------------------------------------------------------------------------
+// Bookings
+// ---------------------------------------------------------------------------
+
+// PENDING   - seats are held, waiting for payment (until expires_at)
+// CONFIRMED - paid; seats are BOOKED
+// CANCELLED - released by the user before paying
+// (EXPIRED and REFUNDED are added in later phases.)
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
+model Booking {
+  id          String        @id @default(uuid()) @db.Uuid
+  showId      Int           @map("show_id")
+  userId      String        @map("user_id") @db.Uuid
+  status      BookingStatus @default(PENDING)
+  // Seat price x number of seats, fixed when the booking is made.
+  amountMinor Int           @map("amount_minor")
+  expiresAt   DateTime      @map("expires_at") @db.Timestamptz
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  show        Show          @relation(fields: [showId], references: [id])
+  user        User          @relation(fields: [userId], references: [id])
+  seats       BookingSeat[]
+
+  // "My bookings", newest first.
+  @@index([userId, createdAt(sort: Desc)])
+  // Finding pending bookings whose hold has run out (phase 6).
+  @@index([status, expiresAt])
+  @@map("bookings")
+}
+
+// Which seats belong to which booking.
+// active = true while the booking is PENDING or CONFIRMED; set to false when
+// it is cancelled, so the seat can be booked again. Rows are kept as history.
+model BookingSeat {
+  bookingId String  @map("booking_id") @db.Uuid
+  seatId    Int     @map("seat_id")
+  active    Boolean @default(true)
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  seat      Seat    @relation(fields: [seatId], references: [id])
+
+  @@id([bookingId, seatId])
+  @@map("booking_seats")
+}
