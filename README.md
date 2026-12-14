@@ -6,8 +6,8 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 |-------|--------|--------------|
 | 1 Base                 | ✅ done | Express API, Prisma + Supabase Postgres, shows and seat map (read-only) |
 | Auth                   | ✅ done | Register / login with email or username, JWT access + rotating refresh tokens |
-| 2 Booking (DB only)    | 🔄 5/6   | Hold seats; the database prevents double booking |
-| 3 Redis seat locks     |         | Atomic Redis locks, race test with many concurrent users |
+| 2 Booking (DB only)    | ✅ done | Hold seats; the database prevents double booking |
+| 3 Redis seat locks     | next    | Atomic Redis locks, race test with many concurrent users |
 | 4 WebSockets           |         | Live seat updates with Socket.IO |
 | 5 Payments             |         | Simulated gateway, idempotency keys, refunds |
 | 6 Expiry + consistency |         | Unpaid holds released, refunds when a payment fails mid-way |
@@ -72,5 +72,37 @@ Errors always look like `{ "error": { "code": "NOT_FOUND", "message": "..." } }`
 | `npm run db:migrate -- --name <name>` | Create and apply a new migration (development) |
 | `npm run db:deploy` | Apply existing migrations (Supabase / production) |
 | `npm run db:seed` | Add demo data if the database is empty |
-| `npm run db:reset` | Delete all shows and seats, then re-seed |
+| `npm run db:reset` | Delete all bookings, shows and seats, then re-seed (users are kept) |
 | `npm run db:studio` | Browse data in Prisma Studio |
+| `npm run race` | Race test: many users try to hold one seat at once (server must be running) |
+
+## Race test
+
+```bash
+npm run race                                  # 100 users, show 1, first available seat
+npm run race -- --users 300 --seat E5         # more users, a specific seat
+npm run race -- --url http://localhost:4000 --show 2
+```
+
+The script creates throwaway users directly in the database (emails end in
+`@race.ticketx.local`) and signs their access tokens with `JWT_ACCESS_SECRET`.
+Then it sends every hold request at the same moment and reports the responses and
+latency. Afterwards it checks that the database holds exactly one active booking
+for the seat. Finally it deletes the users and their bookings, so the seat is free again.
+
+### Baseline: phase 2 (database only)
+
+Supabase in Singapore (~170 ms per query), 10 database connections, warm server.
+
+| Users | Winners | Rejected | p50 | p95 | Total | Throughput |
+|------:|--------:|---------:|----:|----:|------:|-----------:|
+| 100 | 1 | 99 | 14.9 s | 15.7 s | 15.7 s | 6.4 req/s |
+| 300 | 1 | 299 | 41.7 s | 43.7 s | 43.9 s | 6.8 req/s |
+
+**Correct every time:** the partial unique index lets exactly one booking through.
+
+**Slow:** every request, including the 99% that lose, needs a database
+connection for several round trips to Singapore, and only 10 connections are shared.
+Throughput is fixed at about 6–7 requests per second, so latency grows in line
+with the number of users. Phase 3 puts Redis in front, so losers are turned away
+in milliseconds without touching the database.
