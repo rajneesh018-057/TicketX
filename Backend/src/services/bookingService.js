@@ -12,6 +12,10 @@ const { AppError, notFound, conflict } = require('../utils/errors');
 
 const seatLabel = (seat) => `${seat.rowLabel}${seat.seatNumber}`;
 
+// Interactive transactions: allow time for a free connection and for several
+// round trips to a remote database (Prisma's defaults are 2 s and 5 s).
+const TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
+
 const bookingInclude = {
   show: { select: { id: true, title: true, venue: true, startsAt: true } },
   seats: {
@@ -24,6 +28,9 @@ function toBookingView(b) {
   return {
     id: b.id,
     status: b.status,
+    // A PENDING hold past its expiry time. Its seats stay blocked until it is
+    // cancelled (or, from phase 6, released automatically).
+    holdExpired: b.status === 'PENDING' && b.expiresAt <= new Date(),
     amountMinor: b.amountMinor,
     currency: config.currency,
     expiresAt: b.expiresAt,
@@ -110,4 +117,57 @@ async function holdSeats({ showId, userId, seatIds }) {
   }
 }
 
-module.exports = { holdSeats, toBookingView, bookingInclude };
+const BOOKING_STATUSES = ['PENDING', 'CONFIRMED', 'CANCELLED'];
+
+/** The user's bookings, newest first (latest 50). */
+async function listBookings({ userId, status }) {
+  const bookings = await prisma.booking.findMany({
+    where: { userId, ...(status && { status }) },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+    include: bookingInclude,
+  });
+  return bookings.map(toBookingView);
+}
+
+/** One booking. Someone else's booking is reported as not found. */
+async function getBooking({ bookingId, userId }) {
+  const booking = await prisma.booking.findFirst({
+    where: { id: bookingId, userId },
+    include: bookingInclude,
+  });
+  if (!booking) throw notFound('Booking');
+  return toBookingView(booking);
+}
+
+/**
+ * Cancels a PENDING booking and frees its seats.
+ *
+ * The booking row is locked (SELECT ... FOR UPDATE) for the whole transaction,
+ * so a cancel and a payment (phase 5) for the same booking can never both
+ * succeed: whichever locks the row first wins, the other sees the new status.
+ *
+ * Cancelling an already cancelled booking returns it unchanged, so a client
+ * can safely retry the request.
+ */
+async function cancelBooking({ bookingId, userId }) {
+  await prisma.$transaction(async (tx) => {
+    const [row] = await tx.$queryRaw`
+      SELECT status::text AS status, user_id::text AS "userId"
+      FROM bookings WHERE id = ${bookingId}::uuid
+      FOR UPDATE`;
+    if (!row || row.userId !== userId) throw notFound('Booking');
+
+    if (row.status === 'CANCELLED') return; // already done
+    if (row.status === 'CONFIRMED') {
+      throw conflict('BOOKING_NOT_CANCELLABLE', 'Paid bookings cannot be cancelled yet. Refunds come with payments.');
+    }
+
+    await tx.bookingSeat.updateMany({ where: { bookingId, active: true }, data: { active: false } });
+    await tx.booking.update({ where: { id: bookingId }, data: { status: 'CANCELLED' } });
+  }, TX_OPTIONS);
+
+  return getBooking({ bookingId, userId });
+}
+
+module.exports = { holdSeats, listBookings, getBooking, cancelBooking, BOOKING_STATUSES };

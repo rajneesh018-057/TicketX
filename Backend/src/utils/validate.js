@@ -47,4 +47,20 @@ function seatIdList(value, max) {
   return ids.sort((a, b) => a - b);
 }
 
-module.exports = { positiveInt, email, username, password, loginIdentifier, seatIdList };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function uuid(value, name) {
+  if (typeof value !== 'string' || !UUID_RE.test(value)) throw badRequest(`${name} must be a valid id`);
+  return value.toLowerCase();
+}
+
+/** Optional value that must be one of `allowed`. */
+function optionalEnum(value, allowed, name) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !allowed.includes(value.toUpperCase())) {
+    throw badRequest(`${name} must be one of: ${allowed.join(', ')}`);
+  }
+  return value.toUpperCase();
+}
+
+module.exports = { positiveInt, email, username, password, loginIdentifier, seatIdList, uuid, optionalEnum };

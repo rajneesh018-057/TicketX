@@ -6,7 +6,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 |-------|--------|--------------|
 | 1 Base                 | ✅ done | Express API, Prisma + Supabase Postgres, shows and seat map (read-only) |
 | Auth                   | ✅ done | Register / login with email or username, JWT access + rotating refresh tokens |
-| 2 Booking (DB only)    | 🔄 3/6   | Hold seats; the database prevents double booking |
+| 2 Booking (DB only)    | 🔄 4/6   | Hold seats; the database prevents double booking |
 | 3 Redis seat locks     |         | Atomic Redis locks, race test with many concurrent users |
 | 4 WebSockets           |         | Live seat updates with Socket.IO |
 | 5 Payments             |         | Simulated gateway, idempotency keys, refunds |
@@ -49,6 +49,9 @@ In Supabase: **Connect** (top bar) → **ORMs** → **Prisma**.
 | GET | `/api/shows` | - | Upcoming shows with available seat counts |
 | GET | `/api/shows/:showId/seats` | - | Seat map for a show |
 | POST | `/api/shows/:showId/holds` | Bearer | `{ seatIds: [..] }` → PENDING booking holding the seats for 5 min (max 10 seats, one hold per show per user) |
+| GET | `/api/bookings` | Bearer | Your bookings, newest first (latest 50). Optional `?status=PENDING\|CONFIRMED\|CANCELLED` |
+| GET | `/api/bookings/:bookingId` | Bearer | One of your bookings (someone else's returns 404) |
+| POST | `/api/bookings/:bookingId/cancel` | Bearer | Releases a pending hold (also expired ones). Safe to repeat |
 
 ### How auth works
 

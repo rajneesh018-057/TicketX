@@ -5,6 +5,7 @@ const config = require('./config');
 const { prisma } = require('./db/prisma');
 const authRouter = require('./routes/auth');
 const showsRouter = require('./routes/shows');
+const bookingsRouter = require('./routes/bookings');
 const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
 
 const app = express();
@@ -27,6 +28,7 @@ app.get('/health', async (req, res) => {
 
 app.use('/api/auth', authRouter);
 app.use('/api/shows', showsRouter);
+app.use('/api/bookings', bookingsRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
