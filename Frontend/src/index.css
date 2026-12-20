@@ -1,0 +1,84 @@
+@import 'tailwindcss';
+
+/* Design tokens. Tailwind turns these into utilities: bg-paper, text-ink, font-display, ... */
+@theme {
+  --color-paper: #eceff5;
+  --color-card: #ffffff;
+  --color-ink: #14172b;
+  --color-ink-soft: #4a5068;
+  --color-rule: #c9cfdc;
+
+  /* Seat states and actions share these colours on purpose. */
+  --color-cobalt: #2338c9; /* your choice, primary actions */
+  --color-cobalt-deep: #1a2a9e;
+  --color-marigold: #f4b23e; /* on hold, time running out */
+  --color-booked: #b7bdcc;
+
+  --color-ok: #1f8a5b;
+  --color-danger: #b42a35;
+
+  --font-display: 'Big Shoulders Display Variable', 'Arial Narrow', sans-serif;
+  --font-sans: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+@layer base {
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-cobalt);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* A card shaped like a ticket: body | tear line | stub.
+     The mask punches a half-circle notch at each end of the tear line. */
+  .ticket {
+    --stub: 6rem;
+    --tear: calc(100% - var(--stub));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--stub);
+    background: var(--color-card);
+    border-radius: 0.5rem;
+    mask:
+      radial-gradient(circle at var(--tear) 0, transparent 9px, #000 9.5px) top / 100% 51% no-repeat,
+      radial-gradient(circle at var(--tear) 100%, transparent 9px, #000 9.5px) bottom / 100% 51% no-repeat;
+  }
+
+  .ticket-stub {
+    border-left: 2px dashed var(--color-rule);
+  }
+
+  .appear-late {
+    animation: appear 150ms 400ms backwards;
+  }
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* Striped, so a held seat differs from a booked one by more than colour. */
+  .seat-held {
+    background: repeating-linear-gradient(135deg, var(--color-marigold) 0 4px, #fbd98f 4px 8px);
+  }
+
+  @media (width >= 40rem) {
+    .ticket {
+      --stub: 10rem;
+    }
+  }
+}

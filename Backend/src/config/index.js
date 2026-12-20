@@ -32,6 +32,9 @@ module.exports = {
   databaseCaCert: process.env.DATABASE_CA_CERT || '',
   databasePoolSize: num(process.env.DATABASE_POOL_SIZE, 10),
 
+  // Redis: fast seat locks in front of the database (phase 3).
+  redisUrl: process.env.REDIS_URL || 'redis://localhost:6381',
+
   booking: {
     // How long held seats stay reserved while the user pays.
     holdTtlMs: num(process.env.HOLD_TTL_MS, 5 * 60 * 1000),

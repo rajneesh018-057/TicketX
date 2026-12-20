@@ -7,7 +7,7 @@ function positiveInt(value, name) {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
+const USERNAME_RE = /^[a-z0-9_]{3,12}$/;
 
 function email(value) {
   if (typeof value !== 'string') throw badRequest('email is required');
@@ -20,7 +20,7 @@ function username(value) {
   if (typeof value !== 'string') throw badRequest('username is required');
   const v = value.trim().toLowerCase();
   if (!USERNAME_RE.test(v)) {
-    throw badRequest('username must be 3-20 characters: letters, digits or underscore');
+    throw badRequest('username must be 3-12 characters: letters, digits or underscore');
   }
   return v;
 }

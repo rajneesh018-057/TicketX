@@ -16,10 +16,8 @@ const DEMO_SHOWS = [
 
 async function seed({ reset }) {
   if (reset) {
-    await prisma.$transaction([
-      prisma.booking.deleteMany(), // booking_seats cascade
-      prisma.show.deleteMany(), // seats cascade
-    ]);
+    // RESTART IDENTITY makes the demo shows 1 and 2 again after every reset.
+    await prisma.$executeRaw`TRUNCATE booking_seats, bookings, seats, shows RESTART IDENTITY`;
     console.log('[seed] wiped existing bookings, shows and seats (users are kept)');
   }
 

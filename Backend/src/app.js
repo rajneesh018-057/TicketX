@@ -3,6 +3,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const config = require('./config');
 const { prisma } = require('./db/prisma');
+const { pingRedis } = require('./redis/client');
 const authRouter = require('./routes/auth');
 const showsRouter = require('./routes/shows');
 const bookingsRouter = require('./routes/bookings');
@@ -16,14 +17,20 @@ app.use(cors({ origin: config.corsOrigins, credentials: true }));
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 
-// Liveness + database reachability.
+// Liveness + dependency status.
+// The app needs the database (503 without it). Without Redis it still works
+// correctly but slower, so a Redis outage shows as "degraded", not down.
 app.get('/health', async (req, res) => {
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    res.json({ ok: true, db: 'up' });
-  } catch {
-    res.status(503).json({ ok: false, db: 'down' });
-  }
+  const [dbUp, redisUp] = await Promise.all([
+    prisma.$queryRaw`SELECT 1`.then(() => true, () => false),
+    pingRedis(),
+  ]);
+  res.status(dbUp ? 200 : 503).json({
+    ok: dbUp,
+    db: dbUp ? 'up' : 'down',
+    redis: redisUp ? 'up' : 'down',
+    ...(dbUp && !redisUp && { degraded: 'Redis is unavailable; bookings go straight to the database' }),
+  });
 });
 
 app.use('/api/auth', authRouter);

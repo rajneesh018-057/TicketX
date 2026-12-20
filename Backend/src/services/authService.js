@@ -7,8 +7,9 @@
  *                   Only its SHA-256 hash is stored, so a database leak does not leak sessions.
  *
  * Refresh tokens are rotated: each use revokes the old token and issues a new one.
- * If a revoked token is ever presented again, someone is replaying a stolen
- * token, so all of that user's sessions are revoked.
+ * If a replaced token is presented again later, someone is replaying a stolen
+ * token, so all of that user's sessions are revoked. Within a few seconds of the
+ * rotation it is accepted instead: see ROTATION_GRACE_MS.
  */
 const crypto = require('crypto');
 const argon2 = require('argon2');
@@ -18,6 +19,13 @@ const config = require('../config');
 const { AppError, notFound } = require('../utils/errors');
 
 const JWT_ISSUER = 'ticketx';
+
+// A browser can honestly send a token that was just replaced: the page was
+// reloaded before the new cookie arrived, or two tabs refreshed at once.
+const ROTATION_GRACE_MS = 10_000;
+
+// Allow time for several round trips to a remote database.
+const TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
 
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
@@ -68,14 +76,18 @@ function newRefreshToken() {
   return { token, tokenHash: sha256(token), expiresAt };
 }
 
-async function issueSession(user, userAgent, db = prisma) {
+async function issueSession(user, userAgent, { db = prisma, refreshTokenId = crypto.randomUUID() } = {}) {
   const refresh = newRefreshToken();
-  const row = await db.refreshToken.create({
-    data: { userId: user.id, tokenHash: refresh.tokenHash, expiresAt: refresh.expiresAt, userAgent },
-    select: { id: true },
+  await db.refreshToken.create({
+    data: {
+      id: refreshTokenId,
+      userId: user.id,
+      tokenHash: refresh.tokenHash,
+      expiresAt: refresh.expiresAt,
+      userAgent,
+    },
   });
   return {
-    refreshTokenId: row.id,
     user: toUserView(user),
     accessToken: signAccessToken(user),
     refreshToken: refresh.token,
@@ -122,35 +134,54 @@ async function login({ identifier, password, userAgent }) {
   return issueSession(user, userAgent);
 }
 
+/**
+ * For a token that was replaced moments ago: the token now at the end of its
+ * chain of replacements. Null if it was replaced too long ago, or if that
+ * session has since ended (logout).
+ */
+async function findRecentReplacement(token) {
+  if (Date.now() - token.revokedAt.getTime() > ROTATION_GRACE_MS) return null;
+  let current = token;
+  while (current?.revokedAt) {
+    if (!current.replacedById) return null;
+    current = await prisma.refreshToken.findUnique({ where: { id: current.replacedById } });
+  }
+  return current;
+}
+
 async function refresh({ token, userAgent }) {
   if (!token) throw invalidRefresh('No refresh token');
 
-  const existing = await prisma.refreshToken.findUnique({
+  const presented = await prisma.refreshToken.findUnique({
     where: { tokenHash: sha256(token) },
     include: { user: true },
   });
-  if (!existing) throw invalidRefresh();
+  if (!presented) throw invalidRefresh();
 
-  if (existing.revokedAt) {
-    // Reuse of a rotated token: treat as theft and end every session.
+  const current = presented.revokedAt ? await findRecentReplacement(presented) : presented;
+  if (!current) {
+    // Reuse of an ended or long-replaced token: treat as theft and end every session.
     await prisma.refreshToken.updateMany({
-      where: { userId: existing.userId, revokedAt: null },
+      where: { userId: presented.userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
     throw new AppError(401, 'REFRESH_TOKEN_REUSED', 'Session invalidated for security. Please log in again.');
   }
-  if (existing.expiresAt <= new Date()) throw invalidRefresh('Session expired. Please log in again.');
+  if (current.expiresAt <= new Date()) throw invalidRefresh('Session expired. Please log in again.');
 
-  return prisma.$transaction(async (tx) => {
-    const session = await issueSession(existing.user, userAgent, tx);
-    // Conditional revoke: if two refreshes race with the same token, only one wins.
+  const session = await prisma.$transaction(async (tx) => {
+    const refreshTokenId = crypto.randomUUID();
+    // Conditional revoke: if two refreshes race for the same token, only one wins.
     const { count } = await tx.refreshToken.updateMany({
-      where: { id: existing.id, revokedAt: null },
-      data: { revokedAt: new Date(), replacedById: session.refreshTokenId },
+      where: { id: current.id, revokedAt: null },
+      data: { revokedAt: new Date(), replacedById: refreshTokenId },
     });
-    if (count === 0) throw invalidRefresh(); // rolls back the new token
-    return session;
-  });
+    if (count === 0) return null;
+    return issueSession(presented.user, userAgent, { db: tx, refreshTokenId });
+  }, TX_OPTIONS);
+
+  // Lost the race: look again. The winner's token is now the recent replacement.
+  return session ?? refresh({ token, userAgent });
 }
 
 async function logout({ token }) {

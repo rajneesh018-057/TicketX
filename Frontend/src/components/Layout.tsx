@@ -1,0 +1,44 @@
+import { Link, NavLink, Outlet, ScrollRestoration } from 'react-router'
+import { AccountMenu } from './AccountMenu'
+import { ApiStatus } from './ApiStatus'
+import { navLink } from './navLink'
+
+export function Layout() {
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-5xl flex-col px-4 sm:px-6">
+      <a
+        href="#content"
+        className="sr-only z-10 rounded bg-cobalt px-4 py-2 font-medium text-white focus:not-sr-only focus:absolute focus:top-2 focus:px-4 focus:py-2"
+      >
+        Skip to content
+      </a>
+      <header className="flex flex-wrap items-center gap-x-6 gap-y-2 py-5">
+        <Link to="/" className="font-display text-3xl leading-none font-black">
+          Ticket<span className="text-cobalt">X</span>
+        </Link>
+        <nav aria-label="Main" className="order-last flex basis-full items-center gap-5 sm:order-none sm:basis-auto">
+          <NavLink to="/" end className={navLink}>
+            Shows
+          </NavLink>
+          <NavLink to="/bookings" className={navLink}>
+            My bookings
+          </NavLink>
+        </nav>
+        <div className="ml-auto">
+          <AccountMenu />
+        </div>
+      </header>
+
+      <main id="content" tabIndex={-1} className="outline-none flex-1 py-8 sm:py-12">
+        <Outlet />
+      </main>
+
+      {import.meta.env.DEV && (
+        <footer className="border-t border-rule py-4 font-mono text-xs text-ink-soft">
+          <ApiStatus />
+        </footer>
+      )}
+      <ScrollRestoration />
+    </div>
+  )
+}

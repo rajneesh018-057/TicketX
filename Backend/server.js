@@ -2,10 +2,13 @@ const http = require('http');
 const config = require('./src/config');
 const app = require('./src/app');
 const { prisma } = require('./src/db/prisma');
+const { connectRedis, closeRedis } = require('./src/redis/client');
 
 async function main() {
-  // Fail fast if the database is unreachable.
+  // Fail fast if the database is unreachable: nothing works without it.
   await prisma.$queryRaw`SELECT 1`;
+  // Redis is optional: if it's down we log it and keep retrying in the background.
+  await connectRedis();
 
   const server = http.createServer(app);
   server.listen(config.port, () => {
@@ -18,7 +21,7 @@ async function main() {
     shuttingDown = true;
     console.log(`[ticketx] ${signal} received, shutting down`);
     await new Promise((resolve) => server.close(resolve));
-    await prisma.$disconnect();
+    await Promise.allSettled([prisma.$disconnect(), closeRedis()]);
     process.exit(0);
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
@@ -27,6 +30,6 @@ async function main() {
 
 main().catch(async (err) => {
   console.error('[ticketx] failed to start:', err.message);
-  await prisma.$disconnect().catch(() => {});
+  await Promise.allSettled([prisma.$disconnect(), closeRedis()]);
   process.exit(1);
 });

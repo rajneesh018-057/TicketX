@@ -1,0 +1,63 @@
+// Shapes of the backend's JSON responses. Keep in sync with Backend/src/services.
+// Dates arrive as ISO strings. Money is in minor units (paise).
+
+export type User = {
+  id: string
+  email: string
+  username: string
+  createdAt: string
+}
+
+export type Session = {
+  user: User
+  accessToken: string
+}
+
+export type Show = {
+  id: number
+  title: string
+  venue: string
+  startsAt: string
+  priceMinor: number
+  currency: string
+}
+
+export type ShowListItem = Show & {
+  availableSeats: number
+}
+
+export type SeatStatus = 'AVAILABLE' | 'HELD' | 'BOOKED'
+
+export type Seat = {
+  id: number
+  label: string
+  row: string
+  number: number
+  status: SeatStatus
+}
+
+export type SeatMap = {
+  show: Show
+  summary: { available: number; held: number; booked: number; total: number }
+  seats: Seat[]
+}
+
+export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED'
+
+export type Booking = {
+  id: string
+  status: BookingStatus
+  holdExpired: boolean
+  amountMinor: number
+  currency: string
+  expiresAt: string
+  createdAt: string
+  show: Pick<Show, 'id' | 'title' | 'venue' | 'startsAt'>
+  seats: Pick<Seat, 'id' | 'label'>[]
+}
+
+export type Health = {
+  ok: boolean
+  db: 'up' | 'down'
+  redis: 'up' | 'down'
+}

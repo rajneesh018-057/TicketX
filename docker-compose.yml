@@ -1,0 +1,24 @@
+# Local infrastructure for TicketX. The database is Supabase; only Redis runs here.
+#
+#   docker compose up -d        start Redis
+#   docker compose down         stop it (data is kept in the redis-data volume)
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: ticketx-redis
+    ports:
+      # 6381 on this machine, so it doesn't clash with other local Redis instances on 6379.
+      - "6381:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  redis-data:

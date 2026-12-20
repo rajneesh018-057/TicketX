@@ -54,7 +54,8 @@ router.post('/refresh', async (req, res) => {
     });
     sendSession(res, 200, session);
   } catch (err) {
-    res.clearCookie(REFRESH_COOKIE, cookieOptions);
+    // Only when the session is really over. A database hiccup must not log the user out.
+    if (err.status === 401) res.clearCookie(REFRESH_COOKIE, cookieOptions);
     throw err;
   }
 });
