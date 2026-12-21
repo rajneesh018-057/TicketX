@@ -3,6 +3,7 @@ const config = require('./src/config');
 const app = require('./src/app');
 const { prisma } = require('./src/db/prisma');
 const { connectRedis, closeRedis } = require('./src/redis/client');
+const { initRealtime, closeRealtime } = require('./src/realtime/socket');
 
 async function main() {
   // Fail fast if the database is unreachable: nothing works without it.
@@ -11,6 +12,8 @@ async function main() {
   await connectRedis();
 
   const server = http.createServer(app);
+  // Live seat updates (Socket.IO) share the API's port.
+  initRealtime(server);
   server.listen(config.port, () => {
     console.log(`[ticketx] listening on http://localhost:${config.port}`);
   });
@@ -20,7 +23,8 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[ticketx] ${signal} received, shutting down`);
-    await new Promise((resolve) => server.close(resolve));
+    // Disconnects live clients, then closes the HTTP server.
+    await closeRealtime();
     await Promise.allSettled([prisma.$disconnect(), closeRedis()]);
     process.exit(0);
   };

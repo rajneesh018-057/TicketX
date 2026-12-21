@@ -9,7 +9,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 2 Booking (DB only)    | ✅ done | Hold seats; the database prevents double booking |
 | 3 Redis seat locks     | ✅ done | Atomic Redis locks, race test with many concurrent users |
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
-| 4 WebSockets           |         | Live seat updates with Socket.IO |
+| 4 WebSockets           | 🟡 1 of 5 | Live seat updates with Socket.IO |
 | 5 Payments             |         | Simulated gateway, idempotency keys, refunds |
 | 6 Expiry + consistency |         | Unpaid holds released, refunds when a payment fails mid-way |
 
