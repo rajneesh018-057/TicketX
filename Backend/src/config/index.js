@@ -34,6 +34,10 @@ module.exports = {
 
   // Redis: fast seat locks in front of the database (phase 3).
   redisUrl: process.env.REDIS_URL || 'redis://localhost:6381',
+  // Redis pub/sub channel prefix for live updates between backend processes.
+  // Pub/sub ignores the database number in REDIS_URL, so two setups sharing
+  // one Redis need different names here.
+  realtimeChannel: process.env.REALTIME_CHANNEL || 'ticketx',
 
   booking: {
     // How long held seats stay reserved while the user pays.

@@ -9,7 +9,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 2 Booking (DB only)    | ✅ done | Hold seats; the database prevents double booking |
 | 3 Redis seat locks     | ✅ done | Atomic Redis locks, race test with many concurrent users |
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
-| 4 WebSockets           | 🟡 1 of 5 | Live seat updates with Socket.IO |
+| 4 WebSockets           | 🟡 3 of 5 | Live seat updates with Socket.IO |
 | 5 Payments             |         | Simulated gateway, idempotency keys, refunds |
 | 6 Expiry + consistency |         | Unpaid holds released, refunds when a payment fails mid-way |
 
@@ -79,6 +79,21 @@ In Supabase: **Connect** (top bar) → **ORMs** → **Prisma**.
 | GET | `/api/bookings` | Bearer | Your bookings, newest first (latest 50). Optional `?status=PENDING\|CONFIRMED\|CANCELLED` |
 | GET | `/api/bookings/:bookingId` | Bearer | One of your bookings (someone else's returns 404) |
 | POST | `/api/bookings/:bookingId/cancel` | Bearer | Releases a pending hold (also expired ones). Safe to repeat |
+
+### Live seat updates (Socket.IO)
+
+Socket.IO runs on the API's port (`/socket.io`). No login is needed: watching seats is public, like the seat map.
+
+| Direction | Event | Data |
+|-----------|-------|------|
+| client → server | `show:join` | `showId` → ack `{ ok: true, showId }`. Leaves any show joined before |
+| client → server | `show:leave` | `showId` → ack `{ ok: true }` |
+| server → client | `seats:changed` | `{ showId, seatIds: [..], status: "HELD" \| "AVAILABLE" }` |
+| server → client | `seats:resync` | none: reload the seat map (sent after a Redis outage) |
+
+`seats:changed` is sent right after the database commits a hold or a release, so events arrive in the order the changes happened. It doesn't say who holds the seats. Refused holds send nothing. After a reconnect, reload the seat map: changes made while disconnected are not resent.
+
+**Several backend processes:** updates are shared through Redis pub/sub (`@socket.io/redis-adapter`), so a hold made on one server reaches browsers on every server. Messages are published on the same Redis connection that unlocks seats, which keeps "released" before the next "held" even across servers. If Redis is down, each server still updates its own browsers. When it's back, browsers get `seats:resync` because they may have missed changes from other servers. Pub/sub ignores the database number in `REDIS_URL`, so setups sharing one Redis need different `REALTIME_CHANNEL` names (default `ticketx`).
 
 ### How auth works
 

@@ -9,11 +9,17 @@
  * Phase 3: a Redis lock per seat sits in front of that (see redis/seatLocks.js).
  * Requests for a seat someone just locked are turned away before the slower
  * database work. Redis is only a filter: the database still has the final say.
+ *
+ * Phase 4: every change to a seat is broadcast to the people watching that
+ * show (see realtime/socket.js), right after the database commits it. Sending
+ * it before any later await keeps messages in the order the changes happened:
+ * a released seat can only be held again after this release's Redis unlock.
  */
 const { prisma, isUniqueViolation } = require('../db/prisma');
 const config = require('../config');
 const { AppError, notFound, conflict } = require('../utils/errors');
 const { lockSeats, unlockSeats } = require('../redis/seatLocks');
+const { broadcastSeats } = require('../realtime/socket');
 
 const seatLabel = (seat) => `${seat.rowLabel}${seat.seatNumber}`;
 
@@ -75,12 +81,15 @@ async function holdSeats({ showId, userId, seatIds }) {
   }
 
   // 2. The database decides. If it says no, release the Redis lock again.
+  let booking;
   try {
-    return await createHold({ showId, userId, seatIds });
+    booking = await createHold({ showId, userId, seatIds });
   } catch (err) {
     await unlockSeats({ showId, seatIds, owner: lock.token });
     throw err;
   }
+  broadcastSeats(showId, seatIds, 'HELD');
+  return booking;
 }
 
 async function createHold({ showId, userId, seatIds }) {
@@ -179,22 +188,28 @@ async function getBooking({ bookingId, userId }) {
  * can safely retry the request.
  */
 async function cancelBooking({ bookingId, userId }) {
+  // The seats this cancel freed, or null if there was nothing to free.
   const released = await prisma.$transaction(async (tx) => {
     const [row] = await tx.$queryRaw`
-      SELECT status::text AS status, user_id::text AS "userId"
+      SELECT status::text AS status, user_id::text AS "userId", show_id AS "showId"
       FROM bookings WHERE id = ${bookingId}::uuid
       FOR UPDATE`;
     if (!row || row.userId !== userId) throw notFound('Booking');
 
-    if (row.status === 'CANCELLED') return false; // already done
+    if (row.status === 'CANCELLED') return null; // already done
     if (row.status === 'CONFIRMED') {
       throw conflict('BOOKING_NOT_CANCELLABLE', 'Paid bookings cannot be cancelled yet. Refunds come with payments.');
     }
 
-    await tx.bookingSeat.updateMany({ where: { bookingId, active: true }, data: { active: false } });
+    const freed = await tx.bookingSeat.updateManyAndReturn({
+      where: { bookingId, active: true },
+      data: { active: false },
+      select: { seatId: true },
+    });
     await tx.booking.update({ where: { id: bookingId }, data: { status: 'CANCELLED' } });
-    return true;
+    return { showId: row.showId, seatIds: freed.map((s) => s.seatId).sort((a, b) => a - b) };
   }, TX_OPTIONS);
+  if (released) broadcastSeats(released.showId, released.seatIds, 'AVAILABLE');
 
   const booking = await getBooking({ bookingId, userId });
   if (released) {
