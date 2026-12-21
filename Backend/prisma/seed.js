@@ -4,6 +4,7 @@
  *   npm run db:reset    -> deletes all bookings, shows and seats first, then seeds (users are kept)
  */
 const { prisma } = require('../src/db/prisma');
+const { redis, connectRedis, closeRedis, isRedisReady } = require('../src/redis/client');
 
 const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 const SEATS_PER_ROW = 12;
@@ -14,10 +15,22 @@ const DEMO_SHOWS = [
   { title: 'Live Music Night', venue: 'Arena Hall', inDays: 7, priceMinor: 150000 },
 ];
 
+/** Seat ids start again at 1, so old Redis seat locks would block the new seats. */
+async function clearSeatLocks() {
+  await connectRedis();
+  if (!isRedisReady()) return console.log('[seed] Redis is down: old seat locks, if any, expire within 5 minutes');
+  let removed = 0;
+  for await (const keys of redis.scanStream({ match: 'seatlock:*', count: 500 })) {
+    if (keys.length) removed += await redis.del(...keys);
+  }
+  console.log(`[seed] removed ${removed} Redis seat locks`);
+}
+
 async function seed({ reset }) {
   if (reset) {
     // RESTART IDENTITY makes the demo shows 1 and 2 again after every reset.
     await prisma.$executeRaw`TRUNCATE booking_seats, bookings, seats, shows RESTART IDENTITY`;
+    await clearSeatLocks();
     console.log('[seed] wiped existing bookings, shows and seats (users are kept)');
   }
 
@@ -52,4 +65,4 @@ seed({ reset: process.argv.includes('--reset') })
     console.error('[seed] failed', err);
     process.exitCode = 1;
   })
-  .finally(() => prisma.$disconnect());
+  .finally(() => Promise.allSettled([prisma.$disconnect(), closeRedis()]));

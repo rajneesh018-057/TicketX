@@ -7,7 +7,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 1 Base                 | ✅ done | Express API, Prisma + Supabase Postgres, shows and seat map (read-only) |
 | Auth                   | ✅ done | Register / login with email or username, JWT access + rotating refresh tokens |
 | 2 Booking (DB only)    | ✅ done | Hold seats; the database prevents double booking |
-| 3 Redis seat locks     | ⏸ 1/4   | Atomic Redis locks, race test with many concurrent users |
+| 3 Redis seat locks     | ✅ done | Atomic Redis locks, race test with many concurrent users |
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
 | 4 WebSockets           |         | Live seat updates with Socket.IO |
 | 5 Payments             |         | Simulated gateway, idempotency keys, refunds |
@@ -45,6 +45,16 @@ database's unique index still prevents double booking on its own. If Redis is do
 the server still starts, `/health` reports `"redis": "down"` with a `degraded` note,
 and bookings go straight to the database, more slowly. When Redis comes back, the
 server reconnects automatically.
+
+**Seat locks.** Holding seats first locks each seat in Redis
+(`seatlock:{show:<id>}:<seatId>`, see `Backend/src/redis/seatLocks.js`): all seats
+or none, in one Lua script, for as long as the hold lasts. A request for a seat
+someone has locked is refused at once, with one small query to name the seat,
+instead of the full booking work. Only the user who locked a seat can unlock it:
+releasing a hold unlocks its seats, and so does a hold that the database refuses.
+If Redis is down, slow (over 1 s) or was emptied, requests go on to the database,
+which still decides. `npm run db:reset` also clears the seat locks, because seat
+ids start again at 1.
 
 ### Supabase connection strings
 
@@ -122,4 +132,21 @@ Supabase in Singapore (~170 ms per query), 10 database connections, warm server.
 connection for several round trips to Singapore, and only 10 connections are shared.
 Throughput is fixed at about 6–7 requests per second, so latency grows in line
 with the number of users. Phase 3 puts Redis in front, so losers are turned away
-in milliseconds without touching the database.
+before the booking work.
+
+### Phase 3: with Redis seat locks
+
+Run on a **local** Postgres in Docker (not Supabase), with the same server and data,
+Redis off and then on. Local queries take about 1 ms instead of ~170 ms, so these
+numbers can't be compared with the Supabase baseline above, only with each other.
+
+| Users | Redis | Winners | Rejected | p50 | p95 | Total | Throughput |
+|------:|:-----:|--------:|---------:|----:|----:|------:|-----------:|
+| 100 | off | 1 | 99 | 2.63 s | 2.69 s | 2.72 s | 36.8 req/s |
+| 100 | on | 1 | 99 | 0.84 s | 0.93 s | 0.99 s | 101.1 req/s |
+| 300 | off | 1 | 299 | 5.43 s | 5.69 s | 5.82 s | 51.6 req/s |
+| 300 | on | 1 | 299 | 1.57 s | 1.78 s | 1.88 s | 159.5 req/s |
+
+**Still correct:** exactly one winner and one active booking in every run.
+**About 3 times faster** here. Against Supabase the gain should be larger, since
+each database round trip saved is ~170 ms there, but that hasn't been measured yet.

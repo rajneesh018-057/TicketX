@@ -13,6 +13,8 @@
 const jwt = require('jsonwebtoken');
 const config = require('../src/config');
 const { prisma } = require('../src/db/prisma');
+const { connectRedis, closeRedis } = require('../src/redis/client');
+const { unlockSeats } = require('../src/redis/seatLocks');
 
 // ---------------------------------------------------------------------------
 // Options
@@ -53,6 +55,14 @@ async function removeRaceUsers() {
   const users = await prisma.user.findMany({ where: { email: { endsWith: RACE_DOMAIN } }, select: { id: true } });
   if (!users.length) return 0;
   const ids = users.map((u) => u.id);
+  // The winner's seat is also locked in Redis: release it, or the next run finds it taken.
+  const holds = await prisma.booking.findMany({
+    where: { userId: { in: ids }, status: 'PENDING' },
+    select: { userId: true, showId: true, seats: { select: { seatId: true } } },
+  });
+  for (const h of holds) {
+    await unlockSeats({ showId: h.showId, seatIds: h.seats.map((s) => s.seatId), owner: h.userId });
+  }
   await prisma.booking.deleteMany({ where: { userId: { in: ids } } });
   const { count } = await prisma.user.deleteMany({ where: { id: { in: ids } } });
   return count;
@@ -80,6 +90,8 @@ async function main() {
   // 0. Server up?
   const health = await fetch(`${BASE}/health`).then((r) => r.json()).catch(() => null);
   if (!health?.ok) throw new Error(`Server not reachable at ${BASE}. Start it with: npm run dev`);
+  console.log(`Redis: ${health.redis === 'up' ? 'up, seat locks in use' : 'down, the database decides alone'}`);
+  await connectRedis();
 
   const leftovers = await removeRaceUsers();
   if (leftovers) console.log(`(removed ${leftovers} users left over from an earlier run)`);
@@ -159,4 +171,4 @@ main()
     console.error(`\nError: ${err.message}`);
     process.exitCode = 1;
   })
-  .finally(() => prisma.$disconnect());
+  .finally(() => Promise.allSettled([prisma.$disconnect(), closeRedis()]));

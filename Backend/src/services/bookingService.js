@@ -5,10 +5,15 @@
  * booking is prevented by the database itself: the partial unique index
  * booking_seats_one_active_per_seat allows a seat in only one active booking,
  * so when two users race for a seat exactly one INSERT succeeds.
+ *
+ * Phase 3: a Redis lock per seat sits in front of that (see redis/seatLocks.js).
+ * Requests for a seat someone just locked are turned away before the slower
+ * database work. Redis is only a filter: the database still has the final say.
  */
 const { prisma, isUniqueViolation } = require('../db/prisma');
 const config = require('../config');
 const { AppError, notFound, conflict } = require('../utils/errors');
+const { lockSeats, unlockSeats } = require('../redis/seatLocks');
 
 const seatLabel = (seat) => `${seat.rowLabel}${seat.seatNumber}`;
 
@@ -49,11 +54,36 @@ async function takenSeatLabels(seatIds) {
   return rows.map((r) => seatLabel(r.seat));
 }
 
+const seatsTaken = (labels) =>
+  conflict('SEAT_UNAVAILABLE', 'Some seats were just taken by someone else', { seats: labels });
+
 /**
  * Hold seats for a user: creates a PENDING booking that expires after
  * config.booking.holdTtlMs. All seats are held or none are.
  */
 async function holdSeats({ showId, userId, seatIds }) {
+  // 1. Redis first: during a rush, almost everyone stops here.
+  const lock = await lockSeats({ showId, seatIds, userId, ttlMs: config.booking.holdTtlMs });
+  if (lock.takenSeatIds.length) {
+    // One small query, only to name the seats in the message.
+    const taken = await prisma.seat.findMany({
+      where: { showId, id: { in: lock.takenSeatIds } },
+      select: { rowLabel: true, seatNumber: true },
+      orderBy: { id: 'asc' },
+    });
+    throw seatsTaken(taken.map(seatLabel));
+  }
+
+  // 2. The database decides. If it says no, release the Redis lock again.
+  try {
+    return await createHold({ showId, userId, seatIds });
+  } catch (err) {
+    await unlockSeats({ showId, seatIds, owner: lock.token });
+    throw err;
+  }
+}
+
+async function createHold({ showId, userId, seatIds }) {
   // Independent reads, run in parallel: each is a network round trip to the database.
   const [show, seats, existingHold] = await Promise.all([
     prisma.show.findUnique({
@@ -109,9 +139,7 @@ async function holdSeats({ showId, userId, seatIds }) {
   } catch (err) {
     // Another user's booking got one of these seats first.
     if (isUniqueViolation(err)) {
-      throw conflict('SEAT_UNAVAILABLE', 'Some seats were just taken by someone else', {
-        seats: await takenSeatLabels(seatIds),
-      });
+      throw seatsTaken(await takenSeatLabels(seatIds));
     }
     throw err;
   }
@@ -151,23 +179,29 @@ async function getBooking({ bookingId, userId }) {
  * can safely retry the request.
  */
 async function cancelBooking({ bookingId, userId }) {
-  await prisma.$transaction(async (tx) => {
+  const released = await prisma.$transaction(async (tx) => {
     const [row] = await tx.$queryRaw`
       SELECT status::text AS status, user_id::text AS "userId"
       FROM bookings WHERE id = ${bookingId}::uuid
       FOR UPDATE`;
     if (!row || row.userId !== userId) throw notFound('Booking');
 
-    if (row.status === 'CANCELLED') return; // already done
+    if (row.status === 'CANCELLED') return false; // already done
     if (row.status === 'CONFIRMED') {
       throw conflict('BOOKING_NOT_CANCELLABLE', 'Paid bookings cannot be cancelled yet. Refunds come with payments.');
     }
 
     await tx.bookingSeat.updateMany({ where: { bookingId, active: true }, data: { active: false } });
     await tx.booking.update({ where: { id: bookingId }, data: { status: 'CANCELLED' } });
+    return true;
   }, TX_OPTIONS);
 
-  return getBooking({ bookingId, userId });
+  const booking = await getBooking({ bookingId, userId });
+  if (released) {
+    // Free the seats in Redis too, so the next person isn't turned away until the lock expires.
+    await unlockSeats({ showId: booking.show.id, seatIds: booking.seats.map((s) => s.id), owner: userId });
+  }
+  return booking;
 }
 
 module.exports = { holdSeats, listBookings, getBooking, cancelBooking, BOOKING_STATUSES };

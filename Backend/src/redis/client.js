@@ -14,6 +14,8 @@ const redis = new Redis(config.redisUrl, {
   enableOfflineQueue: false, // while disconnected, fail commands right away instead of letting requests hang
   maxRetriesPerRequest: 1,
   connectTimeout: 2_000,
+  // A connected but stuck Redis must not hold up bookings: give up and use the database.
+  commandTimeout: 1_000,
   // Reconnect forever, backing off up to 2 s between attempts.
   retryStrategy: (attempt) => Math.min(attempt * 200, 2_000),
 });
