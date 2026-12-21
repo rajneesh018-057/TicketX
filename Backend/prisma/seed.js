@@ -1,7 +1,7 @@
 /**
  * Seeds demo shows with a seat grid.
  *   npm run db:seed     -> seeds only if there are no shows yet
- *   npm run db:reset    -> deletes all bookings, shows and seats first, then seeds (users are kept)
+ *   npm run db:reset    -> deletes all payments, bookings, shows and seats first, then seeds (users are kept)
  */
 const { prisma } = require('../src/db/prisma');
 const { redis, connectRedis, closeRedis, isRedisReady } = require('../src/redis/client');
@@ -29,9 +29,10 @@ async function clearSeatLocks() {
 async function seed({ reset }) {
   if (reset) {
     // RESTART IDENTITY makes the demo shows 1 and 2 again after every reset.
-    await prisma.$executeRaw`TRUNCATE booking_seats, bookings, seats, shows RESTART IDENTITY`;
+    // The simulated gateway's ledger goes too: its charges belong to the deleted payments.
+    await prisma.$executeRaw`TRUNCATE payments, sim_gateway_charges, booking_seats, bookings, seats, shows RESTART IDENTITY`;
     await clearSeatLocks();
-    console.log('[seed] wiped existing bookings, shows and seats (users are kept)');
+    console.log('[seed] wiped existing payments, bookings, shows and seats (users are kept)');
   }
 
   const existing = await prisma.show.count();

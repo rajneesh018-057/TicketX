@@ -2,11 +2,13 @@
 //   Auth:    users, refresh_tokens
 //   Phase 1: shows, seats
 //   Phase 2: bookings, booking_seats
+//   Phase 5: payments, sim_gateway_charges (the simulated payment provider's own ledger)
 // Money is stored in minor units (paise for INR).
 //
 // Some rules can't be written in Prisma and live as hand-written SQL in the
 // migrations:
 //   - booking_seats_one_active_per_seat: a seat belongs to at most one active booking
+//   - payments_one_success_per_booking: a booking has at most one SUCCEEDED payment
 //   - Row Level Security on every table (blocks Supabase's public Data API)
 
 generator client {
@@ -32,6 +34,7 @@ model User {
   updatedAt     DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
   refreshTokens RefreshToken[]
   bookings      Booking[]
+  payments      Payment[]
 
   @@map("users")
 }
@@ -119,6 +122,7 @@ model Booking {
   show        Show          @relation(fields: [showId], references: [id])
   user        User          @relation(fields: [userId], references: [id])
   seats       BookingSeat[]
+  payments    Payment[]
 
   // "My bookings", newest first.
   @@index([userId, createdAt(sort: Desc)])
@@ -139,4 +143,70 @@ model BookingSeat {
 
   @@id([bookingId, seatId])
   @@map("booking_seats")
+}
+
+// ---------------------------------------------------------------------------
+// Payments (phase 5)
+// ---------------------------------------------------------------------------
+
+// PROCESSING - the gateway was asked to charge; no answer yet (or it was lost)
+// SUCCEEDED  - charged
+// FAILED     - not charged: declined, or the gateway was unavailable
+// REFUNDED   - charged, then refunded
+enum PaymentStatus {
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+// One row per payment attempt for a booking. Card details never reach the
+// backend: the customer pays on the provider's own checkout.
+model Payment {
+  id             String        @id @default(uuid()) @db.Uuid
+  bookingId      String        @map("booking_id") @db.Uuid
+  userId         String        @map("user_id") @db.Uuid
+  // "razorpay" or "simulated" (see PAYMENT_GATEWAY).
+  provider       String
+  // The provider's order the customer pays (Razorpay: "order_...").
+  orderId        String?       @unique @map("order_id")
+  // Sent by the client (Idempotency-Key header). A repeated request with the
+  // same key gets this payment back instead of a second charge.
+  idempotencyKey String        @map("idempotency_key")
+  // Fingerprint of the request the key was first used for: the same key with
+  // a different request is refused rather than answered with the wrong payment.
+  requestHash    String        @map("request_hash")
+  amountMinor    Int           @map("amount_minor")
+  currency       String
+  status         PaymentStatus @default(PROCESSING)
+  // The provider's ids for the payment (Razorpay: "pay_...") and its refund.
+  chargeId       String?       @unique @map("charge_id")
+  refundId       String?       @unique @map("refund_id")
+  failureCode    String?       @map("failure_code")
+  failureMessage String?       @map("failure_message")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  booking        Booking       @relation(fields: [bookingId], references: [id])
+  user           User          @relation(fields: [userId], references: [id])
+
+  @@unique([userId, idempotencyKey])
+  @@index([bookingId])
+  @@map("payments")
+}
+
+// The simulated payment provider's own records, standing in for its servers.
+// Only src/payments/gateway.js uses this table; the rest of the app treats
+// the gateway as an outside service it can only call.
+model SimGatewayCharge {
+  id             String    @id // "ch_..."
+  // The gateway honours idempotency keys too, like real providers: the same
+  // key never charges twice, even if the first reply was lost.
+  idempotencyKey String    @unique @map("idempotency_key")
+  amountMinor    Int       @map("amount_minor")
+  currency       String
+  refundId       String?   @unique @map("refund_id")
+  refundedAt     DateTime? @map("refunded_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("sim_gateway_charges")
 }

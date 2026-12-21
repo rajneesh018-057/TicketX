@@ -22,6 +22,8 @@ export type RequestOptions = {
   body?: unknown
   token?: string
   signal?: AbortSignal
+  /** Extra headers, e.g. Idempotency-Key. */
+  headers?: Record<string, string>
 }
 
 const unreachable = () =>
@@ -34,7 +36,7 @@ const unreachable = () =>
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, token, signal } = options
 
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...options.headers }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
 

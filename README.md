@@ -9,8 +9,8 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 2 Booking (DB only)    | ✅ done | Hold seats; the database prevents double booking |
 | 3 Redis seat locks     | ✅ done | Atomic Redis locks, race test with many concurrent users |
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
-| 4 WebSockets           | 🟡 3 of 5 | Live seat updates with Socket.IO |
-| 5 Payments             |         | Simulated gateway, idempotency keys, refunds |
+| 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
+| 5 Payments             | 🟡 1 of 6 | Simulated gateway, idempotency keys, refunds |
 | 6 Expiry + consistency |         | Unpaid holds released, refunds when a payment fails mid-way |
 
 ## Stack
@@ -93,6 +93,10 @@ Socket.IO runs on the API's port (`/socket.io`). No login is needed: watching se
 
 `seats:changed` is sent right after the database commits a hold or a release, so events arrive in the order the changes happened. It doesn't say who holds the seats. Refused holds send nothing. After a reconnect, reload the seat map: changes made while disconnected are not resent.
 
+**In the frontend,** the show page joins its show's room and applies each change to the seat map as it arrives, so seats turn "on hold" or "free" without a reload. A seat you picked that someone else takes drops out of your picks, with a note saying which. After every (re)connect and on `seats:resync`, the page reloads the seat map, and only changes that arrived after that request started are applied on top. A small note above the map shows "Seats update live", or "Reconnecting…" while the connection is down.
+
+**Tested end to end** (local databases): two backends sharing one Redis, real browsers on each. Holds through one backend show up in a browser on the other in about 60–120 ms. With Redis stopped, each backend keeps updating its own browsers. When Redis is back, the other browsers reload their seat maps by themselves. During a rush of 22 users holding and releasing through both backends, all four browsers ended up showing exactly what the database holds.
+
 **Several backend processes:** updates are shared through Redis pub/sub (`@socket.io/redis-adapter`), so a hold made on one server reaches browsers on every server. Messages are published on the same Redis connection that unlocks seats, which keeps "released" before the next "held" even across servers. If Redis is down, each server still updates its own browsers. When it's back, browsers get `seats:resync` because they may have missed changes from other servers. Pub/sub ignores the database number in `REDIS_URL`, so setups sharing one Redis need different `REALTIME_CHANNEL` names (default `ticketx`).
 
 ### How auth works
@@ -106,6 +110,43 @@ Socket.IO runs on the API's port (`/socket.io`). No login is needed: watching se
 
 Errors always look like `{ "error": { "code": "NOT_FOUND", "message": "..." } }`.
 
+## Payments (phase 5, in progress)
+
+### Razorpay (Standard Web Checkout, test mode)
+
+Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `Backend/.env` (Dashboard > Account & Settings > API Keys, **Test Mode**). The secret stays on the server; the browser only ever gets the key id.
+
+1. **Pay** on a hold calls `POST /api/bookings/:id/payments` with an `Idempotency-Key` header. The backend creates a Razorpay order for the booking's amount (or reuses the one already open for it) and returns what Checkout needs.
+2. The browser opens Razorpay Checkout. Card, UPI or bank details are entered there, never on our site.
+3. Checkout returns `razorpay_order_id`, `razorpay_payment_id` and `razorpay_signature`, which the browser sends to `POST /api/bookings/:id/payments/verify`.
+4. The backend checks the signature (HMAC-SHA256 with the key secret), asks Razorpay for the payment's real amount and status (capturing it if needed), then in one transaction marks the booking CONFIRMED, its seats BOOKED and the payment SUCCEEDED. Everyone watching the show sees the seats turn booked.
+
+If the booking was released while the customer was paying, the payment is refunded through Razorpay at once. Confirming is safe to repeat, and the browser retries it if the network fails.
+
+To pay in test mode: enter any valid-looking Indian mobile number, choose **Netbanking**, pick a bank, and click **Success** (or **Failure**) on Razorpay's demo bank page. Test cards are listed in Razorpay's docs.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/bookings/:bookingId/payments` | Bearer + `Idempotency-Key` | Start paying a hold: the Razorpay order for Checkout |
+| POST | `/api/bookings/:bookingId/payments/verify` | Bearer | `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }` → the CONFIRMED booking |
+
+### Simulated gateway
+
+No real money moves. `src/payments/gateway.js` simulates a payment provider (like Razorpay or Stripe) and keeps its own ledger in the `sim_gateway_charges` table. Card details never reach the backend: the client sends a token, and test tokens pick the outcome.
+
+| Token | Result |
+|-------|--------|
+| `tok_success` | Charged |
+| `tok_slow` | Charged, after `GATEWAY_SLOW_MS` (default 5 s) |
+| `tok_declined` | Declined by the bank (nothing charged) |
+| `tok_insufficient_funds` | Declined: not enough money (nothing charged) |
+| `tok_unavailable` | Gateway down, try again (nothing charged) |
+| `tok_lost_reply` | Charged, but the reply is lost, so the caller can't tell |
+
+Like real providers, the gateway honours idempotency keys: charging again with a key it has seen returns the first charge. Every call waits `GATEWAY_LATENCY_MS` (default 300 ms), like a network round trip.
+
+Each payment attempt is a row in `payments` (provider `razorpay` or `simulated`). The database allows **at most one SUCCEEDED payment per booking** (`payments_one_success_per_booking`, a partial unique index), so a booking can't be charged twice even by two different requests.
+
 ## Scripts
 
 | Script | Does |
@@ -114,7 +155,7 @@ Errors always look like `{ "error": { "code": "NOT_FOUND", "message": "..." } }`
 | `npm run db:migrate -- --name <name>` | Create and apply a new migration (development) |
 | `npm run db:deploy` | Apply existing migrations (Supabase / production) |
 | `npm run db:seed` | Add demo data if the database is empty |
-| `npm run db:reset` | Delete all bookings, shows and seats, then re-seed (users are kept) |
+| `npm run db:reset` | Delete all payments, bookings, shows and seats, then re-seed (users are kept) |
 | `npm run db:studio` | Browse data in Prisma Studio |
 | `npm run race` | Race test: many users try to hold one seat at once (server must be running) |
 

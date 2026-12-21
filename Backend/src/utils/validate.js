@@ -63,4 +63,31 @@ function optionalEnum(value, allowed, name) {
   return value.toUpperCase();
 }
 
-module.exports = { positiveInt, email, username, password, loginIdentifier, seatIdList, uuid, optionalEnum };
+/** The Idempotency-Key header: 8-255 characters, letters, digits and - _ . : */
+function idempotencyKey(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_.:-]{8,255}$/.test(value)) {
+    throw badRequest('Send an Idempotency-Key header: 8-255 characters, letters, digits and - _ . :');
+  }
+  return value;
+}
+
+/** A provider id such as "order_..." or "pay_...". */
+function providerId(value, prefix, name) {
+  if (typeof value !== 'string' || !new RegExp(`^${prefix}_[A-Za-z0-9]{6,40}$`).test(value)) {
+    throw badRequest(`${name} is not valid`);
+  }
+  return value;
+}
+
+module.exports = {
+  positiveInt,
+  email,
+  username,
+  password,
+  loginIdentifier,
+  seatIdList,
+  uuid,
+  optionalEnum,
+  idempotencyKey,
+  providerId,
+};

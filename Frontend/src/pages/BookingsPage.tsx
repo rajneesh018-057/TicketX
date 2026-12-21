@@ -59,6 +59,18 @@ function BookingList({ bookings, onChange }: BookingListProps) {
     noticeRef.current?.focus()
   }
 
+  function onClosed(now: Booking, reason: string) {
+    onChange(now)
+    setNotice(reason)
+    noticeRef.current?.focus()
+  }
+
+  function onPaid(paid: Booking) {
+    onChange(paid)
+    setNotice(`Paid. ${paid.seats.map((seat) => seat.label).join(', ')} for ${paid.show.title} are booked.`)
+    noticeRef.current?.focus()
+  }
+
   const withStatus = (status: Booking['status']) => bookings.filter((booking) => booking.status === status)
   return (
     <>
@@ -67,7 +79,7 @@ function BookingList({ bookings, onChange }: BookingListProps) {
       </p>
       <div className="grid gap-10">
         <Section title="On hold" bookings={withStatus('PENDING')}>
-          {(booking) => <HoldTicket booking={booking} withShow onReleased={onReleased} />}
+          {(booking) => <HoldTicket booking={booking} withShow onReleased={onReleased} onPaid={onPaid} onClosed={onClosed} />}
         </Section>
         <Section title="Booked" bookings={withStatus('CONFIRMED')}>
           {(booking) => (

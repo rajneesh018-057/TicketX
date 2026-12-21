@@ -63,6 +63,7 @@ async function removeRaceUsers() {
   for (const h of holds) {
     await unlockSeats({ showId: h.showId, seatIds: h.seats.map((s) => s.seatId), owner: h.userId });
   }
+  await prisma.payment.deleteMany({ where: { userId: { in: ids } } });
   await prisma.booking.deleteMany({ where: { userId: { in: ids } } });
   const { count } = await prisma.user.deleteMany({ where: { id: { in: ids } } });
   return count;

@@ -45,6 +45,21 @@ module.exports = {
     maxSeatsPerBooking: num(process.env.MAX_SEATS_PER_BOOKING, 10),
   },
 
+  // Phase 5: payments.
+  payments: {
+    // "razorpay" (needs the keys below) or "simulated" (src/payments/gateway.js, no account needed).
+    gateway: process.env.PAYMENT_GATEWAY || (process.env.RAZORPAY_KEY_ID ? 'razorpay' : 'simulated'),
+    razorpay: {
+      // Dashboard > Account & Settings > API Keys. Use test-mode keys (rzp_test_...) for development.
+      keyId: process.env.RAZORPAY_KEY_ID || '',
+      keySecret: process.env.RAZORPAY_KEY_SECRET || '',
+    },
+    // Simulated gateway: delay of every call, like a network round trip to a real provider.
+    gatewayLatencyMs: num(process.env.GATEWAY_LATENCY_MS, 300),
+    // Extra delay for the tok_slow test token.
+    slowMs: num(process.env.GATEWAY_SLOW_MS, 5000),
+  },
+
   auth: {
     accessTokenSecret: process.env.JWT_ACCESS_SECRET,
     accessTokenTtl: process.env.ACCESS_TOKEN_TTL || '15m',

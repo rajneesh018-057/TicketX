@@ -1,7 +1,8 @@
 const { Router } = require('express');
 const bookingService = require('../services/bookingService');
+const paymentService = require('../services/paymentService');
 const { requireAuth } = require('../middleware/auth');
-const { uuid, optionalEnum } = require('../utils/validate');
+const { uuid, optionalEnum, idempotencyKey, providerId } = require('../utils/validate');
 
 const router = Router();
 router.use(requireAuth);
@@ -31,6 +32,32 @@ router.post('/:bookingId/cancel', async (req, res) => {
     userId: req.user.id,
   });
   res.json({ booking });
+});
+
+// POST /api/bookings/:bookingId/payments   (Idempotency-Key: <random, one per payment attempt>)
+// -> { payment, checkout }: the Razorpay order to open in Checkout. Repeats return the same order.
+router.post('/:bookingId/payments', async (req, res) => {
+  const result = await paymentService.startPayment({
+    bookingId: uuid(req.params.bookingId, 'bookingId'),
+    userId: req.user.id,
+    idempotencyKey: idempotencyKey(req.get('idempotency-key')),
+  });
+  res.status(201).json(result);
+});
+
+// POST /api/bookings/:bookingId/payments/verify
+//   { razorpay_order_id, razorpay_payment_id, razorpay_signature }   (as Checkout returns them)
+// -> { booking }: CONFIRMED, seats BOOKED. Safe to repeat.
+router.post('/:bookingId/payments/verify', async (req, res) => {
+  const body = req.body ?? {};
+  const result = await paymentService.confirmPayment({
+    bookingId: uuid(req.params.bookingId, 'bookingId'),
+    userId: req.user.id,
+    orderId: providerId(body.razorpay_order_id, 'order', 'razorpay_order_id'),
+    paymentId: providerId(body.razorpay_payment_id, 'pay', 'razorpay_payment_id'),
+    signature: body.razorpay_signature,
+  });
+  res.json(result);
 });
 
 module.exports = router;

@@ -113,7 +113,7 @@ export function SeatGrid({ seats, yours, onToggle }: SeatGridProps) {
                   aria-pressed={look === 'yours'}
                   aria-label={`${seat.row} ${seat.number}, ${spoken[look]}`}
                   onClick={() => onToggle?.(seat)}
-                  className={`${seatBox} aspect-square scroll-mb-60 text-[0.625rem] sm:text-xs ${looks[look]} ${
+                  className={`${seatBox} aspect-square scroll-mb-60 text-[0.625rem] motion-safe:transition-colors motion-safe:duration-500 sm:text-xs ${looks[look]} ${
                     clickable ? 'cursor-pointer hover:border-cobalt hover:ring-2 hover:ring-cobalt' : ''
                   }`}
                 >
