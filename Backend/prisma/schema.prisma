@@ -101,8 +101,9 @@ model Seat {
 
 // PENDING   - seats are held, waiting for payment (until expires_at)
 // CONFIRMED - paid; seats are BOOKED
-// CANCELLED - released by the user before paying
-// (EXPIRED and REFUNDED are added in later phases.)
+// CANCELLED - released by the user before paying, or cancelled after paying
+//             (then its payment is refunded: see Payment.refundReason)
+// (EXPIRED is added in phase 6.)
 enum BookingStatus {
   PENDING
   CONFIRMED
@@ -152,11 +153,14 @@ model BookingSeat {
 // PROCESSING - the gateway was asked to charge; no answer yet (or it was lost)
 // SUCCEEDED  - charged
 // FAILED     - not charged: declined, or the gateway was unavailable
-// REFUNDED   - charged, then refunded
+// REFUNDING  - charged, and the money is owed back: the refund is recorded
+//              here first, then asked of the gateway (retried until it is)
+// REFUNDED   - charged, then refunded (the gateway accepted the refund)
 enum PaymentStatus {
   PROCESSING
   SUCCEEDED
   FAILED
+  REFUNDING
   REFUNDED
 }
 
@@ -182,6 +186,13 @@ model Payment {
   // The provider's ids for the payment (Razorpay: "pay_...") and its refund.
   chargeId       String?       @unique @map("charge_id")
   refundId       String?       @unique @map("refund_id")
+  // Why the money went back, set with REFUNDING:
+  //   CUSTOMER_CANCELLED - the customer cancelled a paid booking
+  //   BOOKING_RELEASED   - the hold was released while the customer was paying
+  //   DUPLICATE_PAYMENT  - the booking had already been paid by another payment
+  refundReason   String?       @map("refund_reason")
+  // When the gateway accepted the refund.
+  refundedAt     DateTime?     @map("refunded_at") @db.Timestamptz
   failureCode    String?       @map("failure_code")
   failureMessage String?       @map("failure_message")
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz
@@ -191,6 +202,8 @@ model Payment {
 
   @@unique([userId, idempotencyKey])
   @@index([bookingId])
+  // Refunds still owed, for the retry loop (src/payments/refunds.js).
+  @@index([status, updatedAt])
   @@map("payments")
 }
 

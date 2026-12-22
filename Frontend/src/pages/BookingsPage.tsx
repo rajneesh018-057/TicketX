@@ -8,6 +8,9 @@ import { HoldTicket } from '../components/HoldTicket'
 import { LoadError } from '../components/LoadError'
 import { Loading } from '../components/Loading'
 import { PageTitle } from '../components/PageTitle'
+import { PaidTicket } from '../components/PaidTicket'
+import { RefundNote } from '../components/RefundNote'
+import { formatMoney } from '../lib/format'
 import { Ticket } from '../components/Ticket'
 
 export function BookingsPage() {
@@ -71,6 +74,12 @@ function BookingList({ bookings, onChange }: BookingListProps) {
     noticeRef.current?.focus()
   }
 
+  function onCancelled(cancelled: Booking) {
+    onChange(cancelled)
+    setNotice(`You cancelled ${cancelled.show.title}. ${refundSummary(cancelled.refunds)}`.trim())
+    noticeRef.current?.focus()
+  }
+
   const withStatus = (status: Booking['status']) => bookings.filter((booking) => booking.status === status)
   return (
     <>
@@ -82,17 +91,16 @@ function BookingList({ bookings, onChange }: BookingListProps) {
           {(booking) => <HoldTicket booking={booking} withShow onReleased={onReleased} onPaid={onPaid} onClosed={onClosed} />}
         </Section>
         <Section title="Booked" bookings={withStatus('CONFIRMED')}>
-          {(booking) => (
-            <Ticket stub={<SeatCount booking={booking} />}>
-              <BookingDetails booking={booking} />
-            </Ticket>
-          )}
+          {(booking) => <PaidTicket booking={booking} stub={<SeatCount booking={booking} />} onCancelled={onCancelled} />}
         </Section>
-        <Section title="Released" bookings={withStatus('CANCELLED')}>
+        <Section title="Released and cancelled" bookings={withStatus('CANCELLED')}>
           {(booking) => (
             <div className="text-ink-soft">
               <Ticket stub={<SeatCount booking={booking} />}>
                 <BookingDetails booking={booking} />
+                {booking.refunds.map((refund, i) => (
+                  <RefundNote key={i} refund={refund} />
+                ))}
               </Ticket>
             </div>
           )}
@@ -120,6 +128,16 @@ function Section({ title, bookings, children }: SectionProps) {
       </ul>
     </section>
   )
+}
+
+/** For the notice after cancelling: what happens to the money. */
+function refundSummary(refunds: Booking['refunds']): string {
+  const refund = refunds.at(-1)
+  if (!refund) return ''
+  const amount = formatMoney(refund.amountMinor, refund.currency)
+  return refund.status === 'ISSUED'
+    ? `${amount} is being refunded to how you paid.`
+    : `Your refund of ${amount} is on its way.`
 }
 
 function SeatCount({ booking }: { booking: Booking }) {

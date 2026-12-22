@@ -4,6 +4,7 @@ const app = require('./src/app');
 const { prisma } = require('./src/db/prisma');
 const { connectRedis, closeRedis } = require('./src/redis/client');
 const { initRealtime, closeRealtime } = require('./src/realtime/socket');
+const { startRefundRetries } = require('./src/payments/refunds');
 
 async function main() {
   // Fail fast if the database is unreachable: nothing works without it.
@@ -17,12 +18,15 @@ async function main() {
   server.listen(config.port, () => {
     console.log(`[ticketx] listening on http://localhost:${config.port}`);
   });
+  // Finishes refunds that Razorpay couldn't take at the time (every minute).
+  const stopRefundRetries = startRefundRetries();
 
   let shuttingDown = false;
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[ticketx] ${signal} received, shutting down`);
+    stopRefundRetries();
     // Disconnects live clients, then closes the HTTP server.
     await closeRealtime();
     await Promise.allSettled([prisma.$disconnect(), closeRedis()]);

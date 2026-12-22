@@ -43,6 +43,8 @@ module.exports = {
     // How long held seats stay reserved while the user pays.
     holdTtlMs: num(process.env.HOLD_TTL_MS, 5 * 60 * 1000),
     maxSeatsPerBooking: num(process.env.MAX_SEATS_PER_BOOKING, 10),
+    // Paid bookings can be cancelled, with a full refund, until this long before the show.
+    cancelCutoffMs: num(process.env.CANCEL_CUTOFF_MS, 2 * 60 * 60 * 1000),
   },
 
   // Phase 5: payments.

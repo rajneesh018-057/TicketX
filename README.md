@@ -10,7 +10,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 3 Redis seat locks     | ✅ done | Atomic Redis locks, race test with many concurrent users |
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
-| 5 Payments             | 🟡 1 of 6 | Simulated gateway, idempotency keys, refunds |
+| 5 Payments             | 🟡 4 of 6 | Razorpay checkout, idempotency keys, refunds |
 | 6 Expiry + consistency |         | Unpaid holds released, refunds when a payment fails mid-way |
 
 ## Stack
@@ -78,7 +78,7 @@ In Supabase: **Connect** (top bar) → **ORMs** → **Prisma**.
 | POST | `/api/shows/:showId/holds` | Bearer | `{ seatIds: [..] }` → PENDING booking holding the seats for 5 min (max 10 seats, one hold per show per user) |
 | GET | `/api/bookings` | Bearer | Your bookings, newest first (latest 50). Optional `?status=PENDING\|CONFIRMED\|CANCELLED` |
 | GET | `/api/bookings/:bookingId` | Bearer | One of your bookings (someone else's returns 404) |
-| POST | `/api/bookings/:bookingId/cancel` | Bearer | Releases a pending hold (also expired ones). Safe to repeat |
+| POST | `/api/bookings/:bookingId/cancel` | Bearer | Releases a pending hold (also expired ones), or cancels a paid booking until 2 hours before the show and refunds it in full. Safe to repeat |
 
 ### Live seat updates (Socket.IO)
 
@@ -121,7 +121,7 @@ Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `Backend/.env` (Dashboard > A
 3. Checkout returns `razorpay_order_id`, `razorpay_payment_id` and `razorpay_signature`, which the browser sends to `POST /api/bookings/:id/payments/verify`.
 4. The backend checks the signature (HMAC-SHA256 with the key secret), asks Razorpay for the payment's real amount and status (capturing it if needed), then in one transaction marks the booking CONFIRMED, its seats BOOKED and the payment SUCCEEDED. Everyone watching the show sees the seats turn booked.
 
-If the booking was released while the customer was paying, the payment is refunded through Razorpay at once. Confirming is safe to repeat, and the browser retries it if the network fails.
+If the booking was released while the customer was paying (or was already paid by another payment), the payment is refunded at once. Confirming is safe to repeat, and the browser retries it if the network fails; the payment row is locked while confirming, so the same payment confirmed twice at once is settled once.
 
 To pay in test mode: enter any valid-looking Indian mobile number, choose **Netbanking**, pick a bank, and click **Success** (or **Failure**) on Razorpay's demo bank page. Test cards are listed in Razorpay's docs.
 
@@ -129,6 +129,19 @@ To pay in test mode: enter any valid-looking Indian mobile number, choose **Netb
 |--------|------|------|-------------|
 | POST | `/api/bookings/:bookingId/payments` | Bearer + `Idempotency-Key` | Start paying a hold: the Razorpay order for Checkout |
 | POST | `/api/bookings/:bookingId/payments/verify` | Bearer | `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }` → the CONFIRMED booking |
+
+### Refunds
+
+A paid booking can be cancelled from **My bookings** until 2 hours before the show (`CANCEL_CUTOFF_MS`), for a full refund. The seats go back on sale straight away, and everyone watching the show sees them free up.
+
+The database and Razorpay can't share a transaction, so a refund happens in two steps (`src/payments/refunds.js`):
+
+1. One database transaction cancels the booking, frees its seats and marks the payment **REFUNDING** with a reason (`CUSTOMER_CANCELLED`, `BOOKING_RELEASED` or `DUPLICATE_PAYMENT`). From then on the refund is owed and can't be lost.
+2. Razorpay is asked to refund, and the payment becomes **REFUNDED** with Razorpay's refund id.
+
+If Razorpay can't be reached, the cancel still succeeds and the booking shows the refund as on its way. A retry loop on the server (every minute), or the same cancel sent again, finishes it. Retrying never refunds twice: Razorpay accepts a full refund only once, and when it refuses a second one, the refund the earlier try made is looked up and recorded.
+
+Bookings carry `cancelBy` (when a paid booking stops being cancellable) and `refunds` (`PENDING` or `ISSUED`, with amount and reason).
 
 ### Simulated gateway
 

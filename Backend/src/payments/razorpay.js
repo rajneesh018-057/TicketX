@@ -76,6 +76,9 @@ const capturePayment = (paymentId, amountMinor, currency) =>
 /** Refunds a captured payment in full. */
 const refundPayment = (paymentId, notes) => call('POST', `/payments/${encodeURIComponent(paymentId)}/refund`, { notes });
 
+/** The refunds already made on a payment. */
+const fetchPaymentRefunds = async (paymentId) => (await call('GET', `/payments/${encodeURIComponent(paymentId)}/refunds`)).items;
+
 /**
  * Checkout's signature: HMAC-SHA256 of "<order id>|<payment id>" with the key
  * secret. A valid one proves Razorpay issued this payment id for this order.
@@ -93,6 +96,7 @@ module.exports = {
   fetchOrderPayments,
   capturePayment,
   refundPayment,
+  fetchPaymentRefunds,
   isValidSignature,
   RazorpayError,
   keyId: () => credentials().keyId,

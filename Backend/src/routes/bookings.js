@@ -25,7 +25,9 @@ router.get('/:bookingId', async (req, res) => {
   res.json({ booking });
 });
 
-// POST /api/bookings/:bookingId/cancel   -> releases a PENDING hold
+// POST /api/bookings/:bookingId/cancel
+// -> releases a PENDING hold, or cancels a paid booking (until 2 hours before
+//    the show, CANCEL_CUTOFF_MS) and refunds it in full. Safe to repeat.
 router.post('/:bookingId/cancel', async (req, res) => {
   const booking = await bookingService.cancelBooking({
     bookingId: uuid(req.params.bookingId, 'bookingId'),

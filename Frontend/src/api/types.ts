@@ -54,6 +54,18 @@ export type Booking = {
   createdAt: string
   show: Pick<Show, 'id' | 'title' | 'venue' | 'startsAt'>
   seats: Pick<Seat, 'id' | 'label'>[]
+  /** A paid booking can be cancelled for a full refund until this time. */
+  cancelBy: string | null
+  refunds: Refund[]
+}
+
+export type Refund = {
+  /** PENDING: owed and being sent to Razorpay. ISSUED: Razorpay accepted it. */
+  status: 'PENDING' | 'ISSUED'
+  reason: 'CUSTOMER_CANCELLED' | 'BOOKING_RELEASED' | 'DUPLICATE_PAYMENT'
+  amountMinor: number
+  currency: string
+  refundedAt: string | null
 }
 
 export type Health = {

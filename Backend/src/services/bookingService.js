@@ -14,12 +14,16 @@
  * show (see realtime/socket.js), right after the database commits it. Sending
  * it before any later await keeps messages in the order the changes happened:
  * a released seat can only be held again after this release's Redis unlock.
+ *
+ * Phase 5: a paid booking can be cancelled until config.booking.cancelCutoffMs
+ * before the show, for a full refund (see payments/refunds.js).
  */
 const { prisma, isUniqueViolation } = require('../db/prisma');
 const config = require('../config');
 const { AppError, notFound, conflict } = require('../utils/errors');
 const { lockSeats, unlockSeats } = require('../redis/seatLocks');
 const { broadcastSeats } = require('../realtime/socket');
+const { REFUND_REASONS, tryRefund } = require('../payments/refunds');
 
 const seatLabel = (seat) => `${seat.rowLabel}${seat.seatNumber}`;
 
@@ -33,7 +37,22 @@ const bookingInclude = {
     include: { seat: { select: { id: true, rowLabel: true, seatNumber: true } } },
     orderBy: { seatId: 'asc' },
   },
+  payments: {
+    where: { status: { in: ['REFUNDING', 'REFUNDED'] } },
+    select: { status: true, amountMinor: true, currency: true, refundReason: true, refundedAt: true },
+    orderBy: { createdAt: 'asc' },
+  },
 };
+
+/** When a show's paid bookings stop being cancellable. */
+const cancelDeadline = (startsAt) => new Date(startsAt.getTime() - config.booking.cancelCutoffMs);
+
+function describeCutoff(ms) {
+  const hours = ms / 3_600_000;
+  if (Number.isInteger(hours)) return hours === 1 ? '1 hour' : `${hours} hours`;
+  const minutes = Math.round(ms / 60_000);
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+}
 
 function toBookingView(b) {
   return {
@@ -48,6 +67,17 @@ function toBookingView(b) {
     createdAt: b.createdAt,
     show: b.show,
     seats: b.seats.map((bs) => ({ id: bs.seat.id, label: seatLabel(bs.seat) })),
+    // A paid booking can be cancelled for a full refund until this time.
+    cancelBy: b.status === 'CONFIRMED' ? cancelDeadline(b.show.startsAt) : null,
+    // Money given back for this booking. PENDING: owed and being sent;
+    // ISSUED: Razorpay accepted it (the bank takes a few days).
+    refunds: b.payments.map((p) => ({
+      status: p.status === 'REFUNDED' ? 'ISSUED' : 'PENDING',
+      reason: p.refundReason,
+      amountMinor: p.amountMinor,
+      currency: p.currency,
+      refundedAt: p.refundedAt,
+    })),
   };
 }
 
@@ -178,27 +208,52 @@ async function getBooking({ bookingId, userId }) {
 }
 
 /**
- * Cancels a PENDING booking and frees its seats.
+ * Cancels a booking and frees its seats: a PENDING hold, or a CONFIRMED
+ * (paid) booking until config.booking.cancelCutoffMs before the show, which
+ * is then refunded in full.
  *
  * The booking row is locked (SELECT ... FOR UPDATE) for the whole transaction,
- * so a cancel and a payment (phase 5) for the same booking can never both
- * succeed: whichever locks the row first wins, the other sees the new status.
+ * so a cancel and a payment for the same booking can never both succeed:
+ * whichever locks the row first wins, the other sees the new status.
+ *
+ * For a paid booking, the same transaction marks the payment REFUNDING, so
+ * the refund is owed the moment the seats are given up. Razorpay is asked
+ * only after that commits; if it can't be reached, the booking is still
+ * cancelled and the refund is retried (see payments/refunds.js).
  *
  * Cancelling an already cancelled booking returns it unchanged, so a client
- * can safely retry the request.
+ * can safely retry the request. That also retries a refund still owed.
  */
 async function cancelBooking({ bookingId, userId }) {
-  // The seats this cancel freed, or null if there was nothing to free.
-  const released = await prisma.$transaction(async (tx) => {
+  const { released, refundPaymentId } = await prisma.$transaction(async (tx) => {
     const [row] = await tx.$queryRaw`
-      SELECT status::text AS status, user_id::text AS "userId", show_id AS "showId"
-      FROM bookings WHERE id = ${bookingId}::uuid
-      FOR UPDATE`;
+      SELECT b.status::text AS status, b.user_id::text AS "userId", b.show_id AS "showId", s.starts_at AS "startsAt"
+      FROM bookings b JOIN shows s ON s.id = b.show_id
+      WHERE b.id = ${bookingId}::uuid
+      FOR UPDATE OF b`;
     if (!row || row.userId !== userId) throw notFound('Booking');
 
-    if (row.status === 'CANCELLED') return null; // already done
+    if (row.status === 'CANCELLED') {
+      // Already done. If its refund didn't go through last time, try it again.
+      const owed = await tx.payment.findFirst({ where: { bookingId, status: 'REFUNDING' }, select: { id: true } });
+      return { released: null, refundPaymentId: owed?.id };
+    }
+
+    let refundPaymentId;
     if (row.status === 'CONFIRMED') {
-      throw conflict('BOOKING_NOT_CANCELLABLE', 'Paid bookings cannot be cancelled yet. Refunds come with payments.');
+      if (Date.now() >= cancelDeadline(row.startsAt).getTime()) {
+        throw conflict(
+          'CANCEL_WINDOW_CLOSED',
+          `Paid bookings can be cancelled until ${describeCutoff(config.booking.cancelCutoffMs)} before the show.`,
+        );
+      }
+      const paid = await tx.payment.findFirst({ where: { bookingId, status: 'SUCCEEDED' }, select: { id: true } });
+      if (!paid) throw new Error(`confirmed booking ${bookingId} has no successful payment`);
+      await tx.payment.update({
+        where: { id: paid.id },
+        data: { status: 'REFUNDING', refundReason: REFUND_REASONS.CUSTOMER_CANCELLED },
+      });
+      refundPaymentId = paid.id;
     }
 
     const freed = await tx.bookingSeat.updateManyAndReturn({
@@ -206,10 +261,17 @@ async function cancelBooking({ bookingId, userId }) {
       data: { active: false },
       select: { seatId: true },
     });
+    const seatIds = freed.map((s) => s.seatId).sort((a, b) => a - b);
+    if (row.status === 'CONFIRMED') {
+      await tx.seat.updateMany({ where: { id: { in: seatIds } }, data: { status: 'AVAILABLE' } });
+    }
     await tx.booking.update({ where: { id: bookingId }, data: { status: 'CANCELLED' } });
-    return { showId: row.showId, seatIds: freed.map((s) => s.seatId).sort((a, b) => a - b) };
+    return { released: { showId: row.showId, seatIds }, refundPaymentId };
   }, TX_OPTIONS);
   if (released) broadcastSeats(released.showId, released.seatIds, 'AVAILABLE');
+
+  // The cancel stands either way; a refund that fails now is retried later.
+  if (refundPaymentId) await tryRefund(refundPaymentId);
 
   const booking = await getBooking({ bookingId, userId });
   if (released) {

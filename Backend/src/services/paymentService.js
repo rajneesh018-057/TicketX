@@ -11,7 +11,10 @@
  *   - One open order per booking: a second tab or click reuses it.
  *   - The booking row is locked (FOR UPDATE) while confirming, like cancelling,
  *     so a payment and a cancel can't both win. If the money arrives for a
- *     booking that was cancelled in the meantime, it is refunded at once.
+ *     booking that was cancelled (or already paid) in the meantime, it is
+ *     refunded at once, through payments/refunds.js like every refund.
+ *   - The payment row is locked too, so the same payment confirmed twice at
+ *     once is settled once.
  *   - The database allows one SUCCEEDED payment per booking.
  */
 const crypto = require('crypto');
@@ -19,6 +22,7 @@ const { prisma, isUniqueViolation } = require('../db/prisma');
 const config = require('../config');
 const { AppError, notFound, conflict } = require('../utils/errors');
 const razorpay = require('../payments/razorpay');
+const { REFUND_REASONS, tryRefund } = require('../payments/refunds');
 const { broadcastSeats } = require('../realtime/socket');
 const { getBooking } = require('./bookingService');
 
@@ -136,10 +140,7 @@ async function confirmPayment({ bookingId, userId, orderId, paymentId, signature
   const payment = await prisma.payment.findUnique({ where: { orderId } });
   if (!payment || payment.userId !== userId || payment.bookingId !== bookingId) throw notFound('Payment');
 
-  // Repeats: the same confirmation sent again gets the same answer.
-  if (payment.status === 'SUCCEEDED' && payment.chargeId === paymentId) return { booking: await getBooking({ bookingId, userId }) };
-  if (payment.status === 'REFUNDED' && payment.chargeId === paymentId) throw refundedBecauseReleased(payment);
-  if (payment.status !== 'PROCESSING') throw conflict('PAYMENT_CLOSED', 'This payment is already closed');
+  if (payment.status !== 'PROCESSING') return answerRepeat(payment, paymentId);
 
   if (!razorpay.isValidSignature({ orderId, paymentId, signature })) {
     throw new AppError(400, 'INVALID_SIGNATURE', 'The payment confirmation is not valid');
@@ -148,7 +149,13 @@ async function confirmPayment({ bookingId, userId, orderId, paymentId, signature
   let rp;
   try {
     rp = await razorpay.fetchPayment(paymentId);
-    if (rp.status === 'authorized') rp = await razorpay.capturePayment(paymentId, payment.amountMinor, payment.currency);
+    if (rp.status === 'authorized') {
+      rp = await razorpay.capturePayment(paymentId, payment.amountMinor, payment.currency).catch((err) => {
+        // Refused: maybe a confirmation running at the same moment captured it first.
+        if (err instanceof razorpay.RazorpayError && err.kind === 'rejected') return razorpay.fetchPayment(paymentId);
+        throw err;
+      });
+    }
   } catch (err) {
     if (!(err instanceof razorpay.RazorpayError)) throw err;
     console.error(`[payments] checking ${paymentId} failed: ${err.status} ${err.code} ${err.message}`);
@@ -167,20 +174,63 @@ async function confirmPayment({ bookingId, userId, orderId, paymentId, signature
   return settle(payment, paymentId);
 }
 
-const refundedBecauseReleased = (payment) =>
-  conflict('BOOKING_RELEASED_REFUNDED', 'This booking was released before the payment completed, so the payment was refunded.', {
-    paymentId: payment.id,
-    refundId: payment.refundId,
-  });
+/** The error for a payment that was taken but had to be given back before the booking was confirmed. */
+function refundedInstead(payment) {
+  const refunding = payment.status === 'REFUNDING';
+  const details = { paymentId: payment.id, refund: refunding ? 'PENDING' : 'ISSUED' };
+  if (payment.refundReason === REFUND_REASONS.DUPLICATE_PAYMENT) {
+    return conflict(
+      'ALREADY_PAID_REFUNDED',
+      `This booking was already paid for, so this second payment ${refunding ? 'is being' : 'was'} refunded.`,
+      details,
+    );
+  }
+  return conflict(
+    'BOOKING_RELEASED_REFUNDED',
+    `This booking was released before the payment completed, so the payment ${refunding ? 'is being' : 'was'} refunded.`,
+    details,
+  );
+}
+
+/**
+ * The answer to a confirmation for a payment that is no longer PROCESSING:
+ * the same confirmation sent again (a retry, a second tab) gets the same answer.
+ */
+async function answerRepeat(payment, paymentId) {
+  if (payment.chargeId !== paymentId) throw conflict('PAYMENT_CLOSED', 'This payment is already closed');
+  const paidThenCancelled = payment.refundReason === REFUND_REASONS.CUSTOMER_CANCELLED;
+  if (payment.status === 'SUCCEEDED' || paidThenCancelled) {
+    return { booking: await getBooking({ bookingId: payment.bookingId, userId: payment.userId }) };
+  }
+  throw refundedInstead(payment);
+}
 
 /** Money is in. Confirm the booking, or refund it if the booking can no longer be confirmed. */
 async function settle(payment, razorpayPaymentId) {
   const outcome = await prisma.$transaction(async (tx) => {
+    // Lock order everywhere: the booking, then its payment.
     const [row] = await tx.$queryRaw`
       SELECT status::text AS status, show_id AS "showId"
       FROM bookings WHERE id = ${payment.bookingId}::uuid
       FOR UPDATE`;
-    if (row.status !== 'PENDING') return { confirmed: false };
+    // The same payment confirmed twice at once (a retried request, two tabs):
+    // only the first gets past here, the other answers like a repeat.
+    const [current] = await tx.$queryRaw`SELECT status::text AS status FROM payments WHERE id = ${payment.id}::uuid FOR UPDATE`;
+    if (current.status !== 'PROCESSING') return { repeat: true };
+
+    if (row.status !== 'PENDING') {
+      // Released, or paid by another payment, while the customer was paying:
+      // record that the money is owed back before asking Razorpay for it.
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          status: 'REFUNDING',
+          chargeId: razorpayPaymentId,
+          refundReason: row.status === 'CONFIRMED' ? REFUND_REASONS.DUPLICATE_PAYMENT : REFUND_REASONS.BOOKING_RELEASED,
+        },
+      });
+      return { confirmed: false };
+    }
 
     const seats = await tx.bookingSeat.findMany({ where: { bookingId: payment.bookingId, active: true }, select: { seatId: true } });
     const seatIds = seats.map((s) => s.seatId).sort((a, b) => a - b);
@@ -190,24 +240,16 @@ async function settle(payment, razorpayPaymentId) {
     return { confirmed: true, showId: row.showId, seatIds };
   }, TX_OPTIONS);
 
+  if (outcome.repeat) return answerRepeat(await prisma.payment.findUnique({ where: { id: payment.id } }), razorpayPaymentId);
   if (outcome.confirmed) {
     broadcastSeats(outcome.showId, outcome.seatIds, 'BOOKED');
     return { booking: await getBooking({ bookingId: payment.bookingId, userId: payment.userId }) };
   }
 
-  // Released (or paid by another order) while the customer was paying: give the money back.
-  let refund;
-  try {
-    refund = await razorpay.refundPayment(razorpayPaymentId, { bookingId: payment.bookingId, reason: 'booking released before payment' });
-  } catch (err) {
-    console.error(`[payments] REFUND NEEDED: ${razorpayPaymentId} for booking ${payment.bookingId}: ${err.message}`);
-    throw new AppError(502, 'REFUND_PENDING', 'This booking was released before the payment completed. The refund could not be started yet.');
-  }
-  const refunded = await prisma.payment.update({
-    where: { id: payment.id },
-    data: { status: 'REFUNDED', chargeId: razorpayPaymentId, refundId: refund.id },
-  });
-  throw refundedBecauseReleased(refunded);
+  // tryRefund never throws: if Razorpay can't be reached, the payment stays
+  // REFUNDING and the retry loop finishes the refund.
+  const now = (await tryRefund(payment.id)) ?? (await prisma.payment.findUnique({ where: { id: payment.id } }));
+  throw refundedInstead(now);
 }
 
 module.exports = { startPayment, confirmPayment };
