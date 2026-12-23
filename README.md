@@ -10,7 +10,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 3 Redis seat locks     | ✅ done | Atomic Redis locks, race test with many concurrent users |
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
-| 5 Payments             | 🟡 4 of 6 | Razorpay checkout, idempotency keys, refunds |
+| 5 Payments             | 🟡 5 of 6 | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds |
 | 6 Expiry + consistency |         | Unpaid holds released, refunds when a payment fails mid-way |
 
 ## Stack
@@ -112,6 +112,8 @@ Errors always look like `{ "error": { "code": "NOT_FOUND", "message": "..." } }`
 
 ## Payments (phase 5, in progress)
 
+`PAYMENT_GATEWAY` picks how payments are taken: `razorpay` (the default when `RAZORPAY_KEY_ID` is set) or `simulated` (no account, no real money; for tests and demos). The server refuses to start with any other value, or with `razorpay` and no keys. `POST /api/bookings/:id/payments` answers with `checkout.provider`, so the frontend knows which way to pay.
+
 ### Razorpay (Standard Web Checkout, test mode)
 
 Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `Backend/.env` (Dashboard > Account & Settings > API Keys, **Test Mode**). The secret stays on the server; the browser only ever gets the key id.
@@ -127,25 +129,30 @@ To pay in test mode: enter any valid-looking Indian mobile number, choose **Netb
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| POST | `/api/bookings/:bookingId/payments` | Bearer + `Idempotency-Key` | Start paying a hold: the Razorpay order for Checkout |
+| POST | `/api/bookings/:bookingId/payments` | Bearer + `Idempotency-Key` | Start paying a hold: the Razorpay order for Checkout (`checkout.provider: "razorpay"`) |
 | POST | `/api/bookings/:bookingId/payments/verify` | Bearer | `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }` → the CONFIRMED booking |
 
 ### Refunds
 
 A paid booking can be cancelled from **My bookings** until 2 hours before the show (`CANCEL_CUTOFF_MS`), for a full refund. The seats go back on sale straight away, and everyone watching the show sees them free up.
 
-The database and Razorpay can't share a transaction, so a refund happens in two steps (`src/payments/refunds.js`):
+The database and the payment gateway can't share a transaction, so a refund happens in two steps (`src/payments/refunds.js`):
 
 1. One database transaction cancels the booking, frees its seats and marks the payment **REFUNDING** with a reason (`CUSTOMER_CANCELLED`, `BOOKING_RELEASED` or `DUPLICATE_PAYMENT`). From then on the refund is owed and can't be lost.
-2. Razorpay is asked to refund, and the payment becomes **REFUNDED** with Razorpay's refund id.
+2. The gateway is asked to refund, and the payment becomes **REFUNDED** with the gateway's refund id.
 
-If Razorpay can't be reached, the cancel still succeeds and the booking shows the refund as on its way. A retry loop on the server (every minute), or the same cancel sent again, finishes it. Retrying never refunds twice: Razorpay accepts a full refund only once, and when it refuses a second one, the refund the earlier try made is looked up and recorded.
+If the gateway can't be reached, the cancel still succeeds and the booking shows the refund as on its way. A retry loop on the server (every minute), or the same cancel sent again, finishes it. Retrying never refunds twice: Razorpay accepts a full refund only once, and when it refuses a second one, the refund the earlier try made is looked up and recorded. The simulated gateway answers a second refund of the same charge with the first one.
 
 Bookings carry `cancelBy` (when a paid booking stops being cancellable) and `refunds` (`PENDING` or `ISSUED`, with amount and reason).
 
-### Simulated gateway
+### Simulated gateway (`PAYMENT_GATEWAY=simulated`)
 
-No real money moves. `src/payments/gateway.js` simulates a payment provider (like Razorpay or Stripe) and keeps its own ledger in the `sim_gateway_charges` table. Card details never reach the backend: the client sends a token, and test tokens pick the outcome.
+No real money moves. `src/payments/gateway.js` simulates a payment provider (like Razorpay or Stripe) and keeps its own ledger in the `sim_gateway_charges` table. Card details never reach the backend: the client sends a token, and test tokens pick the outcome. In the app, **Pay** opens a small test payment form where you pick the outcome.
+
+1. `POST /api/bookings/:id/payments` (with an `Idempotency-Key`) creates the payment, or returns the one already open for the booking: `checkout.paymentId` and `checkout.testTokens`.
+2. `POST /api/bookings/:id/payments/:paymentId/charge` with `{ "token": "tok_success" }` charges it and confirms the booking, the same way as Razorpay (step 4 above).
+
+The payment's id is the gateway's idempotency key, so charging the same payment again never charges twice. That is how a lost reply is recovered: send the charge again (the frontend does, up to 4 times). If the hold was released in between, the charge is found and refunded. A declined payment (`402 PAYMENT_DECLINED`) or a gateway outage (`502`) leaves the payment `FAILED`; paying again starts a new payment.
 
 | Token | Result |
 |-------|--------|
@@ -157,6 +164,11 @@ No real money moves. `src/payments/gateway.js` simulates a payment provider (lik
 | `tok_lost_reply` | Charged, but the reply is lost, so the caller can't tell |
 
 Like real providers, the gateway honours idempotency keys: charging again with a key it has seen returns the first charge. Every call waits `GATEWAY_LATENCY_MS` (default 300 ms), like a network round trip.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/bookings/:bookingId/payments` | Bearer + `Idempotency-Key` | Start paying a hold: `checkout.provider: "simulated"`, `paymentId`, `testTokens` |
+| POST | `/api/bookings/:bookingId/payments/:paymentId/charge` | Bearer | `{ token }` → the CONFIRMED booking. Safe to repeat |
 
 Each payment attempt is a row in `payments` (provider `razorpay` or `simulated`). The database allows **at most one SUCCEEDED payment per booking** (`payments_one_success_per_booking`, a partial unique index), so a booking can't be charged twice even by two different requests.
 

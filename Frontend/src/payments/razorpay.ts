@@ -1,6 +1,7 @@
 import { ApiError } from '../api/client'
 import type { Booking } from '../api/types'
 import { authRequest } from '../auth/session'
+import type { RazorpayCheckout } from './start'
 
 // Razorpay Standard Web Checkout:
 // https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/
@@ -21,21 +22,15 @@ type CheckoutOptions = {
   modal?: { ondismiss?: () => void; confirm_close?: boolean }
 }
 type CheckoutFailure = { error: { description?: string; reason?: string } }
-type RazorpayCheckout = {
+type RazorpayWindow = {
   open: () => void
   on: (event: 'payment.failed', listener: (failure: CheckoutFailure) => void) => void
 }
 
 declare global {
   interface Window {
-    Razorpay?: new (options: CheckoutOptions) => RazorpayCheckout
+    Razorpay?: new (options: CheckoutOptions) => RazorpayWindow
   }
-}
-
-/** What our backend returns for POST /api/bookings/:id/payments. */
-type StartedPayment = {
-  payment: { id: string; status: string }
-  checkout: { key: string; orderId: string; amount: number; currency: string; name: string; description: string }
 }
 
 let loading: Promise<void> | null = null
@@ -81,7 +76,7 @@ async function confirm(bookingId: string, result: CheckoutResult): Promise<Booki
 export type PayOutcome = { status: 'paid'; booking: Booking } | { status: 'closed' }
 
 /**
- * Pays for a held booking with Razorpay Checkout.
+ * Pays for a held booking with Razorpay Checkout, for the order startPayment returned.
  * Resolves 'paid' with the confirmed booking, or 'closed' if the customer closed
  * Checkout without paying. `onFailedAttempt` reports a failed attempt (e.g. a
  * declined card) while Checkout stays open for another try.
@@ -89,17 +84,10 @@ export type PayOutcome = { status: 'paid'; booking: Booking } | { status: 'close
  */
 export async function payWithRazorpay(
   booking: Booking,
+  checkout: RazorpayCheckout,
   { email, onFailedAttempt }: { email?: string; onFailedAttempt?: (message: string) => void } = {},
 ): Promise<PayOutcome> {
-  // One key per click: if this request is sent twice, the backend answers both with the same order.
-  const idempotencyKey = crypto.randomUUID()
-  const [{ checkout }] = await Promise.all([
-    authRequest<StartedPayment>(`/api/bookings/${booking.id}/payments`, {
-      method: 'POST',
-      headers: { 'Idempotency-Key': idempotencyKey },
-    }),
-    loadCheckout(),
-  ])
+  await loadCheckout()
 
   return new Promise<PayOutcome>((resolve, reject) => {
     const rzp = new window.Razorpay!({

@@ -2,21 +2,24 @@
  * Refunds (phase 5).
  *
  * Giving money back touches two systems that can't share a transaction: our
- * database and Razorpay. So a refund happens in two steps, in this order:
+ * database and the payment gateway (Razorpay, or the simulated one). So a
+ * refund happens in two steps, in this order:
  *
  *   1. In the same database transaction that cancels the booking (or finds it
  *      can't be confirmed), the payment is marked REFUNDING with a reason.
  *      From then on the refund is owed, and that can't be lost.
- *   2. issueRefund asks Razorpay to refund, then marks the payment REFUNDED.
+ *   2. issueRefund asks the gateway to refund, then marks the payment REFUNDED.
  *
- * If step 2 fails (Razorpay down, server crash), the payment stays REFUNDING
+ * If step 2 fails (gateway down, server crash), the payment stays REFUNDING
  * and the retry loop below tries again every minute until it goes through.
  * Retrying is safe: a payment can be refunded in full only once, so a second
  * try is refused by Razorpay, and then the refund the earlier try made is
- * looked up and recorded instead.
+ * looked up and recorded instead. The simulated gateway answers a second try
+ * with the first refund.
  */
 const { prisma } = require('../db/prisma');
 const razorpay = require('./razorpay');
+const gateway = require('./gateway');
 
 const REFUND_REASONS = {
   CUSTOMER_CANCELLED: 'CUSTOMER_CANCELLED',
@@ -30,15 +33,19 @@ async function issueRefund(paymentId) {
   if (!payment) throw new Error(`payment ${paymentId} does not exist`);
   if (payment.status === 'REFUNDED') return payment;
   if (payment.status !== 'REFUNDING') throw new Error(`payment ${paymentId} is ${payment.status}, not REFUNDING`);
-  if (payment.provider !== 'razorpay') throw new Error(`payment ${paymentId} is ${payment.provider}: only Razorpay refunds are wired up`);
 
-  const refund = await refundOnce(payment);
+  const refund = payment.provider === 'simulated' ? await refundSimulated(payment) : await refundOnce(payment);
   // Only from REFUNDING: two tries finishing together record the refund once.
   const [done] = await prisma.payment.updateManyAndReturn({
     where: { id: paymentId, status: 'REFUNDING' },
     data: { status: 'REFUNDED', refundId: refund.id, refundedAt: new Date() },
   });
   return done ?? prisma.payment.findUnique({ where: { id: paymentId } });
+}
+
+async function refundSimulated(payment) {
+  const { refundId } = await gateway.refund({ chargeId: payment.chargeId });
+  return { id: refundId };
 }
 
 async function refundOnce(payment) {

@@ -1,14 +1,17 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ApiError } from '../api/client'
 import type { Booking } from '../api/types'
 import { authRequest, useSession } from '../auth/session'
 import { formatCountdown, formatMoney } from '../lib/format'
 import { payWithRazorpay } from '../payments/razorpay'
+import { startPayment, type TestCheckout as TestCheckoutData } from '../payments/start'
+import { payWithTestToken } from '../payments/testGateway'
 import { useNow } from '../lib/useNow'
 import { BookingDetails } from './BookingDetails'
 import { BookingSeats } from './BookingSeats'
 import { Button } from './Button'
 import { FormError } from './form'
+import { TestCheckout } from './TestCheckout'
 import { Ticket } from './Ticket'
 
 type HoldTicketProps = {
@@ -36,18 +39,19 @@ export function HoldTicket({ booking, withShow = false, onReleased, onPaid, onCl
   const [releasing, setReleasing] = useState(false)
   const [paying, setPaying] = useState(false)
   const [error, setError] = useState('')
+  // Set when the server uses the simulated gateway: its test payment form is open.
+  const [testCheckout, setTestCheckout] = useState<TestCheckoutData | null>(null)
+  const payRef = useRef<HTMLButtonElement>(null)
   const session = useSession()
   const busy = releasing || paying
 
-  async function pay() {
+  /** Runs a payment step. It resolves with the paid booking, or null if nothing was paid yet. */
+  async function attempt(step: () => Promise<Booking | null>) {
     setPaying(true)
     setError('')
     try {
-      const outcome = await payWithRazorpay(booking, {
-        email: session.status === 'user' ? session.user.email : undefined,
-        onFailedAttempt: setError,
-      })
-      if (outcome.status === 'paid') return onPaid(outcome.booking)
+      const paid = await step()
+      if (paid) return onPaid(paid)
       setPaying(false)
     } catch (err) {
       if (!(err instanceof ApiError)) throw err
@@ -58,6 +62,29 @@ export function HoldTicket({ booking, withShow = false, onReleased, onPaid, onCl
       setError(err.message)
       setPaying(false)
     }
+  }
+
+  const pay = () =>
+    attempt(async () => {
+      const { checkout } = await startPayment(booking.id)
+      if (checkout.provider === 'simulated') {
+        setTestCheckout(checkout)
+        return null
+      }
+      const outcome = await payWithRazorpay(booking, checkout, {
+        email: session.status === 'user' ? session.user.email : undefined,
+        onFailedAttempt: setError,
+      })
+      return outcome.status === 'paid' ? outcome.booking : null
+    })
+
+  const payTest = (token: string) => attempt(() => payWithTestToken(booking, token))
+
+  function closeTest() {
+    setTestCheckout(null)
+    setError('')
+    // Put the keyboard focus back on the Pay button.
+    requestAnimationFrame(() => payRef.current?.focus())
   }
 
   async function release() {
@@ -99,9 +126,12 @@ export function HoldTicket({ booking, withShow = false, onReleased, onPaid, onCl
         </p>
       )}
       <div className="mt-4 grid justify-items-start gap-3">
+        {testCheckout && !expired && (
+          <TestCheckout checkout={testCheckout} pending={paying} onPay={payTest} onClose={closeTest} />
+        )}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-          {!expired && (
-            <Button onClick={busy ? undefined : pay} pending={paying}>
+          {!expired && !testCheckout && (
+            <Button ref={payRef} onClick={busy ? undefined : pay} pending={paying}>
               {paying ? 'Paying…' : `Pay ${formatMoney(booking.amountMinor, booking.currency)}`}
             </Button>
           )}

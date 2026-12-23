@@ -79,6 +79,12 @@ function providerId(value, prefix, name) {
   return value;
 }
 
+/** A simulated gateway token such as "tok_success" (the gateway decides what it does). */
+function testToken(value) {
+  if (typeof value !== 'string' || !/^tok_[a-z_]{1,40}$/.test(value)) throw badRequest('token is not valid');
+  return value;
+}
+
 module.exports = {
   positiveInt,
   email,
@@ -90,4 +96,5 @@ module.exports = {
   optionalEnum,
   idempotencyKey,
   providerId,
+  testToken,
 };

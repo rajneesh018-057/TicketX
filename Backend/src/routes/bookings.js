@@ -2,7 +2,7 @@ const { Router } = require('express');
 const bookingService = require('../services/bookingService');
 const paymentService = require('../services/paymentService');
 const { requireAuth } = require('../middleware/auth');
-const { uuid, optionalEnum, idempotencyKey, providerId } = require('../utils/validate');
+const { uuid, optionalEnum, idempotencyKey, providerId, testToken } = require('../utils/validate');
 
 const router = Router();
 router.use(requireAuth);
@@ -37,7 +37,10 @@ router.post('/:bookingId/cancel', async (req, res) => {
 });
 
 // POST /api/bookings/:bookingId/payments   (Idempotency-Key: <random, one per payment attempt>)
-// -> { payment, checkout }: the Razorpay order to open in Checkout. Repeats return the same order.
+// -> { payment, checkout }: what the browser needs to pay. checkout.provider says how:
+//    "razorpay": the order to open in Checkout, then /payments/verify.
+//    "simulated": checkout.paymentId and testTokens, then /payments/:paymentId/charge.
+//    Repeats return the same payment, and so does a new click while one is open.
 router.post('/:bookingId/payments', async (req, res) => {
   const result = await paymentService.startPayment({
     bookingId: uuid(req.params.bookingId, 'bookingId'),
@@ -58,6 +61,19 @@ router.post('/:bookingId/payments/verify', async (req, res) => {
     orderId: providerId(body.razorpay_order_id, 'order', 'razorpay_order_id'),
     paymentId: providerId(body.razorpay_payment_id, 'pay', 'razorpay_payment_id'),
     signature: body.razorpay_signature,
+  });
+  res.json(result);
+});
+
+// POST /api/bookings/:bookingId/payments/:paymentId/charge   { token: "tok_success" }
+// Simulated gateway only (PAYMENT_GATEWAY=simulated). The token picks the outcome.
+// -> { booking }: CONFIRMED, seats BOOKED. Safe to repeat, e.g. after a lost reply.
+router.post('/:bookingId/payments/:paymentId/charge', async (req, res) => {
+  const result = await paymentService.chargeSimulated({
+    bookingId: uuid(req.params.bookingId, 'bookingId'),
+    userId: req.user.id,
+    paymentId: uuid(req.params.paymentId, 'paymentId'),
+    token: testToken(req.body?.token),
   });
   res.json(result);
 });

@@ -14,6 +14,14 @@ if (!process.env.JWT_ACCESS_SECRET || process.env.JWT_ACCESS_SECRET.length < 32)
   throw new Error('JWT_ACCESS_SECRET must be set to a random string of at least 32 characters (see .env.example).');
 }
 
+const paymentGateway = process.env.PAYMENT_GATEWAY || (process.env.RAZORPAY_KEY_ID ? 'razorpay' : 'simulated');
+if (!['razorpay', 'simulated'].includes(paymentGateway)) {
+  throw new Error('PAYMENT_GATEWAY must be "razorpay" or "simulated".');
+}
+if (paymentGateway === 'razorpay' && !(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)) {
+  throw new Error('PAYMENT_GATEWAY is razorpay: set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET, or use PAYMENT_GATEWAY=simulated.');
+}
+
 module.exports = {
   env,
   port: num(process.env.PORT, 4000),
@@ -50,7 +58,7 @@ module.exports = {
   // Phase 5: payments.
   payments: {
     // "razorpay" (needs the keys below) or "simulated" (src/payments/gateway.js, no account needed).
-    gateway: process.env.PAYMENT_GATEWAY || (process.env.RAZORPAY_KEY_ID ? 'razorpay' : 'simulated'),
+    gateway: paymentGateway,
     razorpay: {
       // Dashboard > Account & Settings > API Keys. Use test-mode keys (rzp_test_...) for development.
       keyId: process.env.RAZORPAY_KEY_ID || '',
