@@ -73,6 +73,13 @@ module.exports = {
     gatewayLatencyMs: num(process.env.GATEWAY_LATENCY_MS, 300),
     // Extra delay for the tok_slow test token.
     slowMs: num(process.env.GATEWAY_SLOW_MS, 5000),
+    // Phase 6: payments left open (a lost reply, a closed tab) are checked with
+    // the gateway this often, once they have been open this long.
+    reconcileEveryMs: num(process.env.PAYMENT_RECONCILE_MS, 30 * 1000),
+    stuckAfterMs: num(process.env.PAYMENT_STUCK_AFTER_MS, 60 * 1000),
+    // An open payment with no money, whose hold is gone, is closed (FAILED,
+    // abandoned) once it is this old. Money paid into it later is still refunded.
+    abandonAfterMs: num(process.env.PAYMENT_ABANDON_AFTER_MS, 30 * 60 * 1000),
   },
 
   auth: {

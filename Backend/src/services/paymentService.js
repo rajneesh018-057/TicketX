@@ -14,6 +14,9 @@
  * Both end in settle(), so confirming, refunding a payment that arrives too late,
  * and the locking below work the same for either gateway.
  *
+ * Phase 6: reconcilePayment settles a payment left open (a lost reply, a closed
+ * tab) by asking the gateway whether money came in (see payments/reconcile.js).
+ *
  * Safety:
  *   - Idempotency-Key: repeating a start request returns the same payment.
  *   - One open order per booking: a second tab or click reuses it.
@@ -150,7 +153,9 @@ async function confirmPayment({ bookingId, userId, orderId, paymentId, signature
   const payment = await prisma.payment.findUnique({ where: { orderId } });
   if (!payment || payment.userId !== userId || payment.bookingId !== bookingId) throw notFound('Payment');
 
-  if (payment.status !== 'PROCESSING') return answerRepeat(payment, paymentId);
+  // A payment closed as abandoned can still be paid in a Checkout window left
+  // open: that money is checked and settled (refunded, as the hold is gone).
+  if (payment.status !== 'PROCESSING' && payment.failureCode !== ABANDONED) return answerRepeat(payment, paymentId);
 
   if (!razorpay.isValidSignature({ orderId, paymentId, signature })) {
     throw new AppError(400, 'INVALID_SIGNATURE', 'The payment confirmation is not valid');
@@ -158,14 +163,7 @@ async function confirmPayment({ bookingId, userId, orderId, paymentId, signature
 
   let rp;
   try {
-    rp = await razorpay.fetchPayment(paymentId);
-    if (rp.status === 'authorized') {
-      rp = await razorpay.capturePayment(paymentId, payment.amountMinor, payment.currency).catch((err) => {
-        // Refused: maybe a confirmation running at the same moment captured it first.
-        if (err instanceof razorpay.RazorpayError && err.kind === 'rejected') return razorpay.fetchPayment(paymentId);
-        throw err;
-      });
-    }
+    rp = await captureIfAuthorized(await razorpay.fetchPayment(paymentId), payment);
   } catch (err) {
     if (!(err instanceof razorpay.RazorpayError)) throw err;
     console.error(`[payments] checking ${paymentId} failed: ${err.status} ${err.code} ${err.message}`);
@@ -182,6 +180,16 @@ async function confirmPayment({ bookingId, userId, orderId, paymentId, signature
   }
 
   return settle(payment, paymentId);
+}
+
+/** Captures a Razorpay payment that is only authorized (when the account doesn't capture automatically). */
+function captureIfAuthorized(rp, payment) {
+  if (rp.status !== 'authorized') return rp;
+  return razorpay.capturePayment(rp.id, payment.amountMinor, payment.currency).catch((err) => {
+    // Refused: maybe a confirmation running at the same moment captured it first.
+    if (err instanceof razorpay.RazorpayError && err.kind === 'rejected') return razorpay.fetchPayment(rp.id);
+    throw err;
+  });
 }
 
 /** Why a booking can't be paid for, or null if it can. */
@@ -240,7 +248,8 @@ async function settle(payment, chargeId) {
     // only the first gets past here, the other answers like a repeat.
     // FAILED gets past too: a simulated payment that one request saw declined
     // can still have been charged by another request sent with a good token at
-    // the same moment. Money that came in is never ignored.
+    // the same moment, and a payment closed as abandoned can still be paid in
+    // a Checkout window left open. Money that came in is never ignored.
     const [current] = await tx.$queryRaw`SELECT status::text AS status FROM payments WHERE id = ${payment.id}::uuid FOR UPDATE`;
     if (current.status !== 'PROCESSING' && current.status !== 'FAILED') return { repeat: true };
     const charged = { chargeId, failureCode: null, failureMessage: null };
@@ -279,11 +288,15 @@ async function settle(payment, chargeId) {
   throw refundedInstead(now);
 }
 
+// failureCode of a payment closed by reconcilePayment: never paid, and its hold is gone.
+const ABANDONED = 'abandoned';
+
 // Simulated gateway refusals that trying again won't fix (the rest: the gateway was down).
 const DECLINED = new Set(['card_declined', 'insufficient_funds', 'invalid_token', 'idempotency_key_reused']);
 
 /** The answer for a payment that went nowhere: nothing was charged. Paying again needs a new payment. */
 function failedAnswer(payment) {
+  if (payment.failureCode === ABANDONED) return conflict('PAYMENT_ABANDONED', payment.failureMessage);
   if (DECLINED.has(payment.failureCode)) {
     return new AppError(402, 'PAYMENT_DECLINED', payment.failureMessage, { retryable: false });
   }
@@ -338,4 +351,68 @@ async function chargeSimulated({ bookingId, userId, paymentId, token }) {
   return settle(payment, charge.chargeId);
 }
 
-module.exports = { startPayment, confirmPayment, chargeSimulated };
+/**
+ * The gateway's id for money paid into this payment, or null if none came in.
+ * Throws GatewayError or RazorpayError if the gateway can't be asked right now.
+ */
+async function moneyIn(payment) {
+  if (payment.provider === 'simulated') return (await gateway.findCharge(payment.id))?.chargeId ?? null;
+  if (!payment.orderId) return null; // the order was never created: nothing could be paid
+  const attempts = await razorpay.fetchOrderPayments(payment.orderId);
+  const paid = attempts.find((rp) => rp.status === 'captured') ?? attempts.find((rp) => rp.status === 'authorized');
+  if (!paid) return null;
+  const rp = await captureIfAuthorized(paid, payment);
+  if (rp.status !== 'captured') return null;
+  if (rp.amount !== payment.amountMinor || rp.currency !== payment.currency) {
+    // Money is there but not what we expected: never close this payment as
+    // unpaid. It stays open, and is reported every time it is checked.
+    throw new Error(`${rp.id} on order ${payment.orderId} does not match the payment's amount or currency: needs a person to check`);
+  }
+  return rp.id;
+}
+
+/**
+ * Settles a payment left open (PROCESSING): its reply was lost, or the
+ * customer closed the tab before the booking was confirmed. The gateway is
+ * asked whether money came in:
+ *   - it did: settled like any payment, so the booking is confirmed, or the
+ *     money refunded if the booking can't take it any more.
+ *   - it didn't, and the hold can still be paid: left open.
+ *   - it didn't, the hold is gone, and the payment is older than
+ *     config.payments.abandonAfterMs: closed as FAILED (abandoned).
+ * Returns 'confirmed', 'refunded', 'open', 'abandoned', or 'closed' if it was no
+ * longer open. Throws if the gateway can't be asked: try again later.
+ */
+async function reconcilePayment(paymentId, { now = new Date() } = {}) {
+  const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
+  if (!payment || payment.status !== 'PROCESSING') return 'closed';
+
+  const chargeId = await moneyIn(payment);
+  if (chargeId) {
+    try {
+      await settle(payment, chargeId);
+    } catch (err) {
+      // refundedInstead: the money is going back. That is the answer, not a failure.
+      if (!(err instanceof AppError)) throw err;
+    }
+    const after = await prisma.payment.findUnique({ where: { id: paymentId }, select: { status: true } });
+    return after.status === 'SUCCEEDED' ? 'confirmed' : 'refunded';
+  }
+
+  const booking = await prisma.booking.findUnique({ where: { id: payment.bookingId }, select: { status: true, expiresAt: true } });
+  const payable = booking.status === 'PENDING' && booking.expiresAt > now;
+  const old = now - payment.createdAt >= config.payments.abandonAfterMs;
+  if (payable || !old) {
+    // Checked: look again after a while (the loop picks the least recently checked first).
+    await prisma.payment.updateMany({ where: { id: paymentId, status: 'PROCESSING' }, data: { updatedAt: now } });
+    return 'open';
+  }
+  // Only if still open: money settled by a request at this moment wins.
+  const { count } = await prisma.payment.updateMany({
+    where: { id: paymentId, status: 'PROCESSING' },
+    data: { status: 'FAILED', failureCode: ABANDONED, failureMessage: 'The hold ended before this payment was completed. Nothing was charged.' },
+  });
+  return count ? 'abandoned' : 'closed';
+}
+
+module.exports = { startPayment, confirmPayment, chargeSimulated, reconcilePayment };

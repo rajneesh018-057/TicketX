@@ -31,7 +31,7 @@ type HoldTicketProps = {
 
 /** A PENDING booking: the held seats, the time left, and a way to pay or let them go. */
 // Errors from paying that mean this hold can't be paid any more.
-const HOLD_GONE = new Set(['BOOKING_RELEASED_REFUNDED', 'ALREADY_PAID_REFUNDED', 'BOOKING_NOT_PAYABLE', 'ALREADY_PAID', 'HOLD_EXPIRED'])
+const HOLD_GONE = new Set(['BOOKING_RELEASED_REFUNDED', 'ALREADY_PAID_REFUNDED', 'BOOKING_NOT_PAYABLE', 'ALREADY_PAID', 'HOLD_EXPIRED', 'PAYMENT_ABANDONED'])
 
 export function HoldTicket({ booking, withShow = false, onReleased, onPaid, onClosed }: HoldTicketProps) {
   const timeLeft = new Date(booking.expiresAt).getTime() - useNow()

@@ -11,7 +11,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
-| 6 Expiry + consistency | 🟡 1 of 5 | Unpaid holds released automatically; next: stuck payments, webhook, consistency checks |
+| 6 Expiry + consistency | 🟡 2 of 5 | Unpaid holds released automatically, payments left open settled with the gateway; next: webhook, consistency checks |
 
 ## Stack
 
@@ -181,6 +181,20 @@ A hold lasts 5 minutes (`HOLD_TTL_MS`). When it runs out without being paid, a s
 - **A payment still open** (for example the customer paid at the last second and confirming is under way) gives the hold 2 more minutes (`HOLD_PAYMENT_GRACE_MS`). Money that arrives in that time confirms the booking as usual.
 - **Money that arrives after the hold expired** is refunded at once (`BOOKING_RELEASED_REFUNDED`), and the seats stay free.
 - **Several servers** can sweep at the same time: each booking is locked while it's expired (`FOR UPDATE SKIP LOCKED`, the same row lock paying and cancelling take), so a booking is expired once, and one that a payment or cancel is working on is left for the next sweep (`src/services/expiryService.js`).
+
+### Payments left open
+
+A payment stays open (PROCESSING) until the browser reports back. If that never happens (the tab was closed after paying in Razorpay Checkout, or the reply to a charge was lost), money may have been taken without the booking being confirmed. Every 30 s (`PAYMENT_RECONCILE_MS`) the server checks payments that have been open for over a minute (`PAYMENT_STUCK_AFTER_MS`) with the gateway (`src/payments/reconcile.js`):
+
+| What the gateway says | What happens |
+|-----------------------|--------------|
+| Money came in (Razorpay: a captured or authorized payment on the order; authorized ones are captured) | Settled like any payment: the booking is confirmed, or the money is refunded if the hold is gone |
+| Nothing paid, and the hold is still running | Left open: the customer may still pay |
+| Nothing paid, the hold is gone, and the payment is over 30 min old (`PAYMENT_ABANDON_AFTER_MS`) | Closed as FAILED (`abandoned`). Money paid into it later through a Checkout window left open is still found and refunded |
+| Money came in, but not the amount or currency expected | Left open and reported in the log every time, for a person to check |
+| The gateway can't be reached | Left open; checked again next time |
+
+Settling takes the same row locks as the customer's own request, so the check and a customer coming back at the same moment confirm the booking once. Together with the hold grace above, money that arrives in the last seconds of a hold is checked before the hold is released.
 
 ## Scripts
 
