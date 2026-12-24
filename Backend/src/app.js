@@ -7,6 +7,7 @@ const { pingRedis } = require('./redis/client');
 const authRouter = require('./routes/auth');
 const showsRouter = require('./routes/shows');
 const bookingsRouter = require('./routes/bookings');
+const webhooksRouter = require('./routes/webhooks');
 const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
 
 const app = express();
@@ -14,6 +15,8 @@ const app = express();
 app.disable('x-powered-by');
 // credentials: true lets the browser send the refresh-token cookie.
 app.use(cors({ origin: config.corsOrigins, credentials: true }));
+// Before express.json: webhooks need the raw body to check their signature.
+app.use('/api/webhooks', webhooksRouter);
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 

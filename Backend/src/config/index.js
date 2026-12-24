@@ -68,6 +68,8 @@ module.exports = {
       // Dashboard > Account & Settings > API Keys. Use test-mode keys (rzp_test_...) for development.
       keyId: process.env.RAZORPAY_KEY_ID || '',
       keySecret: process.env.RAZORPAY_KEY_SECRET || '',
+      // Dashboard > Account & Settings > Webhooks: the secret you set there (see payments/webhook.js).
+      webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
     },
     // Simulated gateway: delay of every call, like a network round trip to a real provider.
     gatewayLatencyMs: num(process.env.GATEWAY_LATENCY_MS, 300),

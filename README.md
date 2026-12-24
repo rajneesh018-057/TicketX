@@ -11,7 +11,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
-| 6 Expiry + consistency | 🟡 2 of 5 | Unpaid holds released automatically, payments left open settled with the gateway; next: webhook, consistency checks |
+| 6 Expiry + consistency | 🟡 3 of 5 | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook; next: consistency checks |
 
 ## Stack
 
@@ -195,6 +195,21 @@ A payment stays open (PROCESSING) until the browser reports back. If that never 
 | The gateway can't be reached | Left open; checked again next time |
 
 Settling takes the same row locks as the customer's own request, so the check and a customer coming back at the same moment confirm the booking once. Together with the hold grace above, money that arrives in the last seconds of a hold is checked before the hold is released.
+
+### Razorpay webhook
+
+With the webhook set up, Razorpay tells the server about a payment as soon as it happens, so a booking paid for in a tab that was then closed is confirmed within seconds instead of at the next check above (which stays as the fallback).
+
+1. Razorpay Dashboard → **Account & Settings → Webhooks → Add new webhook**.
+2. URL: `https://<public address>/api/webhooks/razorpay`. Razorpay must be able to reach it, so on your own machine use a tunnel (for example `cloudflared tunnel --url http://localhost:4000` or `ngrok http 4000`).
+3. Secret: any random string. Put the same one in `RAZORPAY_WEBHOOK_SECRET` in `Backend/.env`.
+4. Events: `payment.authorized`, `payment.captured`, `order.paid`, and `refund.failed` (only logged, for a person to check).
+
+A request without a valid `X-Razorpay-Signature` (HMAC-SHA256 of the raw body with the secret) is refused. Even a valid one only says which order to look at: the payment's amount and status are asked of Razorpay's API, and it is settled the same way as every other payment, so a webhook can arrive late, twice, or at the same moment as the customer's own confirmation. If Razorpay's API can't be reached, the webhook is answered `503` and Razorpay sends it again.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/webhooks/razorpay` | `X-Razorpay-Signature` | Razorpay events → `{ ok, outcome }`: `confirmed`, `refunded`, `open`, `closed` (already settled), `unknown order`, `ignored` |
 
 ## Scripts
 

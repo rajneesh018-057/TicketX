@@ -380,12 +380,15 @@ async function moneyIn(payment) {
  *   - it didn't, and the hold can still be paid: left open.
  *   - it didn't, the hold is gone, and the payment is older than
  *     config.payments.abandonAfterMs: closed as FAILED (abandoned).
+ * A payment already closed as abandoned is checked too (money can still be
+ * paid into a Checkout window left open): settled if money came in.
  * Returns 'confirmed', 'refunded', 'open', 'abandoned', or 'closed' if it was no
  * longer open. Throws if the gateway can't be asked: try again later.
  */
 async function reconcilePayment(paymentId, { now = new Date() } = {}) {
   const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
-  if (!payment || payment.status !== 'PROCESSING') return 'closed';
+  const abandoned = payment?.status === 'FAILED' && payment.failureCode === ABANDONED;
+  if (!payment || (payment.status !== 'PROCESSING' && !abandoned)) return 'closed';
 
   const chargeId = await moneyIn(payment);
   if (chargeId) {
@@ -398,6 +401,7 @@ async function reconcilePayment(paymentId, { now = new Date() } = {}) {
     const after = await prisma.payment.findUnique({ where: { id: paymentId }, select: { status: true } });
     return after.status === 'SUCCEEDED' ? 'confirmed' : 'refunded';
   }
+  if (abandoned) return 'closed';
 
   const booking = await prisma.booking.findUnique({ where: { id: payment.bookingId }, select: { status: true, expiresAt: true } });
   const payable = booking.status === 'PENDING' && booking.expiresAt > now;
