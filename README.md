@@ -11,7 +11,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
-| 6 Expiry + consistency | 🟡 3 of 5 | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook; next: consistency checks |
+| 6 Expiry + consistency | 🟡 4 of 5 | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair; next: race tests |
 
 ## Stack
 
@@ -211,6 +211,24 @@ A request without a valid `X-Razorpay-Signature` (HMAC-SHA256 of the raw body wi
 |--------|------|------|-------------|
 | POST | `/api/webhooks/razorpay` | `X-Razorpay-Signature` | Razorpay events → `{ ok, outcome }`: `confirmed`, `refunded`, `open`, `closed` (already settled), `unknown order`, `ignored` |
 
+### Consistency check
+
+The database's own rules already make the worst states impossible (a seat in two active bookings, two successful payments for one booking). A check, every 5 minutes on the server (`CONSISTENCY_CHECK_MS`) and as `npm run check:consistency`, looks for the rest: states no code path should leave behind, but a bug, a crash between two steps or a manual edit could (`src/services/consistencyService.js`).
+
+| Check | Found when | Done |
+|-------|-----------|------|
+| `seats_held_by_closed_booking` | A cancelled or expired booking still holds a seat | Repaired: the seat is let go |
+| `seat_status_mismatch` | A seat is BOOKED with no paid booking, or in a paid booking but not BOOKED | Repaired: status set from the bookings |
+| `stale_seat_locks` | A Redis seat lock (over 30 s old) with no hold behind it, or with no expiry | Repaired: that exact lock is deleted |
+| `confirmed_without_payment` | A CONFIRMED booking with no successful payment | Reported |
+| `money_kept_without_booking` | A successful payment for a booking that isn't CONFIRMED | Reported |
+| `confirmed_without_seats` | A CONFIRMED booking that holds no seats | Reported |
+| `refund_owed_long` | A refund owed for over 15 minutes | Reported (the retry loop keeps trying) |
+| `payment_open_long` | A payment still open after twice `PAYMENT_ABANDON_AFTER_MS` | Reported |
+| `gateway_charge_not_recorded` | A simulated gateway charge not recorded on its payment | Reported |
+
+Only mechanical problems are repaired; anything about money is reported for a person, because the right fix depends on what actually happened. Repairs are safe while people are booking: each locks the row it fixes, checks again with a fresh read, and only then changes it, and every repaired seat is broadcast to people watching the show. Tested by repairing in a loop while payments and cancels ran, and with the check every 2 s during the payment race test: nothing was repaired by mistake.
+
 ## Scripts
 
 | Script | Does |
@@ -222,6 +240,7 @@ A request without a valid `X-Razorpay-Signature` (HMAC-SHA256 of the raw body wi
 | `npm run db:reset` | Delete all payments, bookings, shows and seats, then re-seed (users are kept) |
 | `npm run db:studio` | Browse data in Prisma Studio |
 | `npm run race` | Race test: many users try to hold one seat at once (server must be running) |
+| `npm run check:consistency` | Check the data for problems (report only; `-- --fix` repairs seats and seat locks). Exits 1 if anything needs a person |
 | `npm run race:payments` | Payment race test: double payments, paying and cancelling at once (server must run with `PAYMENT_GATEWAY=simulated`) |
 
 ## Race test

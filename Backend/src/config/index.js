@@ -84,6 +84,11 @@ module.exports = {
     abandonAfterMs: num(process.env.PAYMENT_ABANDON_AFTER_MS, 30 * 60 * 1000),
   },
 
+  // Phase 6: how often the server checks (and repairs) the data's consistency.
+  consistency: {
+    checkEveryMs: num(process.env.CONSISTENCY_CHECK_MS, 5 * 60 * 1000),
+  },
+
   auth: {
     accessTokenSecret: process.env.JWT_ACCESS_SECRET,
     accessTokenTtl: process.env.ACCESS_TOKEN_TTL || '15m',

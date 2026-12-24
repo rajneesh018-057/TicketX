@@ -15,7 +15,8 @@
     "db:reset": "node prisma/seed.js --reset",
     "db:studio": "prisma studio",
     "race": "node loadtest/race.js",
-    "race:payments": "node loadtest/paymentRace.js"
+    "race:payments": "node loadtest/paymentRace.js",
+    "check:consistency": "node scripts/checkConsistency.js"
   },
   "engines": {
     "node": ">=20"

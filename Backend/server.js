@@ -7,6 +7,7 @@ const { initRealtime, closeRealtime } = require('./src/realtime/socket');
 const { startRefundRetries } = require('./src/payments/refunds');
 const { startHoldExpiry } = require('./src/services/expiryService');
 const { startPaymentReconciler } = require('./src/payments/reconcile');
+const { startConsistencyChecks } = require('./src/services/consistencyService');
 
 async function main() {
   // Fail fast if the database is unreachable: nothing works without it.
@@ -26,6 +27,8 @@ async function main() {
   const stopHoldExpiry = startHoldExpiry();
   // Settles payments left open: a lost reply, a closed tab (every 30 s).
   const stopReconciler = startPaymentReconciler();
+  // Finds and repairs data that got out of line; reports money problems (every 5 min).
+  const stopConsistencyChecks = startConsistencyChecks();
 
   let shuttingDown = false;
   const shutdown = async (signal) => {
@@ -35,6 +38,7 @@ async function main() {
     stopRefundRetries();
     stopHoldExpiry();
     stopReconciler();
+    stopConsistencyChecks();
     // Disconnects live clients, then closes the HTTP server.
     await closeRealtime();
     await Promise.allSettled([prisma.$disconnect(), closeRedis()]);
