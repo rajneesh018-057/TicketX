@@ -11,7 +11,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
-| 6 Expiry + consistency |         | Unpaid holds released, refunds when a payment fails mid-way |
+| 6 Expiry + consistency | 🟡 1 of 5 | Unpaid holds released automatically; next: stuck payments, webhook, consistency checks |
 
 ## Stack
 
@@ -76,9 +76,9 @@ In Supabase: **Connect** (top bar) → **ORMs** → **Prisma**.
 | GET | `/api/shows` | - | Upcoming shows with available seat counts |
 | GET | `/api/shows/:showId/seats` | - | Seat map: each seat `AVAILABLE`, `HELD` or `BOOKED`, plus a summary of counts |
 | POST | `/api/shows/:showId/holds` | Bearer | `{ seatIds: [..] }` → PENDING booking holding the seats for 5 min (max 10 seats, one hold per show per user) |
-| GET | `/api/bookings` | Bearer | Your bookings, newest first (latest 50). Optional `?status=PENDING\|CONFIRMED\|CANCELLED` |
+| GET | `/api/bookings` | Bearer | Your bookings, newest first (latest 50). Optional `?status=PENDING\|CONFIRMED\|CANCELLED\|EXPIRED` |
 | GET | `/api/bookings/:bookingId` | Bearer | One of your bookings (someone else's returns 404) |
-| POST | `/api/bookings/:bookingId/cancel` | Bearer | Releases a pending hold (also expired ones), or cancels a paid booking until 2 hours before the show and refunds it in full. Safe to repeat |
+| POST | `/api/bookings/:bookingId/cancel` | Bearer | Releases a pending hold, or cancels a paid booking until 2 hours before the show and refunds it in full. Safe to repeat |
 
 ### Live seat updates (Socket.IO)
 
@@ -171,6 +171,16 @@ Like real providers, the gateway honours idempotency keys: charging again with a
 | POST | `/api/bookings/:bookingId/payments/:paymentId/charge` | Bearer | `{ token }` → the CONFIRMED booking. Safe to repeat |
 
 Each payment attempt is a row in `payments` (provider `razorpay` or `simulated`). The database allows **at most one SUCCEEDED payment per booking** (`payments_one_success_per_booking`, a partial unique index), so a booking can't be charged twice even by two different requests.
+
+## Expiry and consistency (phase 6, in progress)
+
+### Holds that run out
+
+A hold lasts 5 minutes (`HOLD_TTL_MS`). When it runs out without being paid, a sweep on the server (every 15 s, `HOLD_SWEEP_MS`) marks the booking **EXPIRED** and releases its seats like a release would: they're free in the seat map, everyone watching the show sees them free up, and their Redis locks go. Releasing an expired hold yourself just returns it, and paying for one is refused with `409 HOLD_EXPIRED`.
+
+- **A payment still open** (for example the customer paid at the last second and confirming is under way) gives the hold 2 more minutes (`HOLD_PAYMENT_GRACE_MS`). Money that arrives in that time confirms the booking as usual.
+- **Money that arrives after the hold expired** is refunded at once (`BOOKING_RELEASED_REFUNDED`), and the seats stay free.
+- **Several servers** can sweep at the same time: each booking is locked while it's expired (`FOR UPDATE SKIP LOCKED`, the same row lock paying and cancelling take), so a booking is expired once, and one that a payment or cancel is working on is left for the next sweep (`src/services/expiryService.js`).
 
 ## Scripts
 

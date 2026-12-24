@@ -57,7 +57,12 @@ function BookingList({ bookings, onChange }: BookingListProps) {
 
   function onReleased(released: Booking) {
     onChange(released)
-    setNotice(`You released ${released.seats.map((seat) => seat.label).join(', ')} for ${released.show.title}.`)
+    const seats = released.seats.map((seat) => seat.label).join(', ')
+    setNotice(
+      released.status === 'EXPIRED'
+        ? `Your hold on ${seats} for ${released.show.title} ran out, so the seats were released.`
+        : `You released ${seats} for ${released.show.title}.`,
+    )
     // The button that was clicked is gone; don't send keyboard users back to the top.
     noticeRef.current?.focus()
   }
@@ -80,7 +85,7 @@ function BookingList({ bookings, onChange }: BookingListProps) {
     noticeRef.current?.focus()
   }
 
-  const withStatus = (status: Booking['status']) => bookings.filter((booking) => booking.status === status)
+  const withStatus = (...statuses: Booking['status'][]) => bookings.filter((booking) => statuses.includes(booking.status))
   return (
     <>
       <p ref={noticeRef} tabIndex={-1} role="status" className={`outline-none ${notice && 'mb-6'}`}>
@@ -93,11 +98,12 @@ function BookingList({ bookings, onChange }: BookingListProps) {
         <Section title="Booked" bookings={withStatus('CONFIRMED')}>
           {(booking) => <PaidTicket booking={booking} stub={<SeatCount booking={booking} />} onCancelled={onCancelled} />}
         </Section>
-        <Section title="Released and cancelled" bookings={withStatus('CANCELLED')}>
+        <Section title="Released and cancelled" bookings={withStatus('CANCELLED', 'EXPIRED')}>
           {(booking) => (
             <div className="text-ink-soft">
               <Ticket stub={<SeatCount booking={booking} />}>
                 <BookingDetails booking={booking} />
+                {booking.status === 'EXPIRED' && <p className="mt-2">The hold ran out before it was paid, so the seats were released.</p>}
                 {booking.refunds.map((refund, i) => (
                   <RefundNote key={i} refund={refund} />
                 ))}

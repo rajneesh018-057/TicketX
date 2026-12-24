@@ -17,6 +17,9 @@
  *
  * Phase 5: a paid booking can be cancelled until config.booking.cancelCutoffMs
  * before the show, for a full refund (see payments/refunds.js).
+ *
+ * Phase 6: a hold that runs out is released automatically and becomes EXPIRED
+ * (see expiryService.js).
  */
 const { prisma, isUniqueViolation } = require('../db/prisma');
 const config = require('../config');
@@ -58,8 +61,8 @@ function toBookingView(b) {
   return {
     id: b.id,
     status: b.status,
-    // A PENDING hold past its expiry time. Its seats stay blocked until it is
-    // cancelled (or, from phase 6, released automatically).
+    // A PENDING hold past its expiry time: it is about to be released
+    // automatically (EXPIRED), and can't be paid for any more.
     holdExpired: b.status === 'PENDING' && b.expiresAt <= new Date(),
     amountMinor: b.amountMinor,
     currency: config.currency,
@@ -184,7 +187,7 @@ async function createHold({ showId, userId, seatIds }) {
   }
 }
 
-const BOOKING_STATUSES = ['PENDING', 'CONFIRMED', 'CANCELLED'];
+const BOOKING_STATUSES = ['PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED'];
 
 /** The user's bookings, newest first (latest 50). */
 async function listBookings({ userId, status }) {
@@ -221,8 +224,8 @@ async function getBooking({ bookingId, userId }) {
  * only after that commits; if it can't be reached, the booking is still
  * cancelled and the refund is retried (see payments/refunds.js).
  *
- * Cancelling an already cancelled booking returns it unchanged, so a client
- * can safely retry the request. That also retries a refund still owed.
+ * Cancelling an already cancelled (or expired) booking returns it unchanged,
+ * so a client can safely retry the request. That also retries a refund still owed.
  */
 async function cancelBooking({ bookingId, userId }) {
   const { released, refundPaymentId } = await prisma.$transaction(async (tx) => {
@@ -233,7 +236,7 @@ async function cancelBooking({ bookingId, userId }) {
       FOR UPDATE OF b`;
     if (!row || row.userId !== userId) throw notFound('Booking');
 
-    if (row.status === 'CANCELLED') {
+    if (row.status === 'CANCELLED' || row.status === 'EXPIRED') {
       // Already done. If its refund didn't go through last time, try it again.
       const owed = await tx.payment.findFirst({ where: { bookingId, status: 'REFUNDING' }, select: { id: true } });
       return { released: null, refundPaymentId: owed?.id };

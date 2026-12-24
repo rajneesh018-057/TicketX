@@ -103,11 +103,13 @@ model Seat {
 // CONFIRMED - paid; seats are BOOKED
 // CANCELLED - released by the user before paying, or cancelled after paying
 //             (then its payment is refunded: see Payment.refundReason)
-// (EXPIRED is added in phase 6.)
+// EXPIRED   - the hold ran out without being paid, and its seats were
+//             released automatically (src/services/expiryService.js)
 enum BookingStatus {
   PENDING
   CONFIRMED
   CANCELLED
+  EXPIRED
 }
 
 model Booking {
@@ -134,7 +136,7 @@ model Booking {
 
 // Which seats belong to which booking.
 // active = true while the booking is PENDING or CONFIRMED; set to false when
-// it is cancelled, so the seat can be booked again. Rows are kept as history.
+// it is cancelled or expires, so the seat can be booked again. Rows are kept as history.
 model BookingSeat {
   bookingId String  @map("booking_id") @db.Uuid
   seatId    Int     @map("seat_id")

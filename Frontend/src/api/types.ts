@@ -42,7 +42,8 @@ export type SeatMap = {
   seats: Seat[]
 }
 
-export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED'
+/** EXPIRED: the hold ran out without being paid, and its seats were released automatically. */
+export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED'
 
 export type Booking = {
   id: string

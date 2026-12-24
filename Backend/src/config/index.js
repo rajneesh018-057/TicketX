@@ -53,6 +53,11 @@ module.exports = {
     maxSeatsPerBooking: num(process.env.MAX_SEATS_PER_BOOKING, 10),
     // Paid bookings can be cancelled, with a full refund, until this long before the show.
     cancelCutoffMs: num(process.env.CANCEL_CUTOFF_MS, 2 * 60 * 60 * 1000),
+    // Phase 6: how often holds that ran out are looked for and released.
+    expirySweepMs: num(process.env.HOLD_SWEEP_MS, 15 * 1000),
+    // Extra time a hold that ran out keeps its seats while one of its payments
+    // is still open, so money arriving a moment late can still confirm it.
+    paymentGraceMs: num(process.env.HOLD_PAYMENT_GRACE_MS, 2 * 60 * 1000),
   },
 
   // Phase 5: payments.

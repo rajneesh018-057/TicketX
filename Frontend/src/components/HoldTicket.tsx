@@ -31,7 +31,7 @@ type HoldTicketProps = {
 
 /** A PENDING booking: the held seats, the time left, and a way to pay or let them go. */
 // Errors from paying that mean this hold can't be paid any more.
-const HOLD_GONE = new Set(['BOOKING_RELEASED_REFUNDED', 'ALREADY_PAID_REFUNDED', 'BOOKING_NOT_PAYABLE', 'ALREADY_PAID'])
+const HOLD_GONE = new Set(['BOOKING_RELEASED_REFUNDED', 'ALREADY_PAID_REFUNDED', 'BOOKING_NOT_PAYABLE', 'ALREADY_PAID', 'HOLD_EXPIRED'])
 
 export function HoldTicket({ booking, withShow = false, onReleased, onPaid, onClosed }: HoldTicketProps) {
   const timeLeft = new Date(booking.expiresAt).getTime() - useNow()
@@ -122,7 +122,7 @@ export function HoldTicket({ booking, withShow = false, onReleased, onPaid, onCl
       )}
       {expired && (
         <p className="mt-2">
-          {withShow && 'Your hold has run out. '}Release the seats to choose again.
+          {withShow && 'Your hold has run out. '}The seats are being released so others can book them.
         </p>
       )}
       <div className="mt-4 grid justify-items-start gap-3">
@@ -141,7 +141,7 @@ export function HoldTicket({ booking, withShow = false, onReleased, onPaid, onCl
             aria-disabled={busy}
             className="cursor-pointer font-medium text-cobalt underline aria-disabled:cursor-default aria-disabled:opacity-60"
           >
-            {releasing ? 'Releasing seats…' : 'Release seats'}
+            {releasing ? 'Releasing seats…' : expired && !withShow ? 'Choose seats again' : 'Release seats'}
           </button>
         </div>
         <FormError>{error}</FormError>

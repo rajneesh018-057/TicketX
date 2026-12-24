@@ -86,9 +86,8 @@ async function startPayment({ bookingId, userId, idempotencyKey }) {
   if (byKey) return replay(byKey, hash);
 
   const booking = await getBooking({ bookingId, userId }); // 404 if it isn't this user's
-  if (booking.status === 'CONFIRMED') throw conflict('ALREADY_PAID', 'This booking is already paid for');
-  if (booking.status !== 'PENDING') throw conflict('BOOKING_NOT_PAYABLE', 'This booking was released. Hold the seats again to pay.');
-  if (booking.holdExpired) throw conflict('HOLD_EXPIRED', 'This hold has run out. Release it and hold the seats again.');
+  const closed = closedBookingError(booking);
+  if (closed) throw closed;
 
   // A second tab or a new click: keep paying the payment that's already open.
   // (A simulated one may have been charged with its reply lost: paying it again
@@ -185,6 +184,16 @@ async function confirmPayment({ bookingId, userId, orderId, paymentId, signature
   return settle(payment, paymentId);
 }
 
+/** Why a booking can't be paid for, or null if it can. */
+function closedBookingError(booking) {
+  if (booking.status === 'CONFIRMED') return conflict('ALREADY_PAID', 'This booking is already paid for');
+  if (booking.status === 'EXPIRED' || booking.holdExpired) {
+    return conflict('HOLD_EXPIRED', 'This hold ran out and its seats were released. Hold the seats again to pay.');
+  }
+  if (booking.status !== 'PENDING') return conflict('BOOKING_NOT_PAYABLE', 'This booking was released. Hold the seats again to pay.');
+  return null;
+}
+
 /** The error for a payment that was taken but had to be given back before the booking was confirmed. */
 function refundedInstead(payment) {
   const refunding = payment.status === 'REFUNDING';
@@ -198,7 +207,7 @@ function refundedInstead(payment) {
   }
   return conflict(
     'BOOKING_RELEASED_REFUNDED',
-    `This booking was released before the payment completed, so the payment ${refunding ? 'is being' : 'was'} refunded.`,
+    `The hold on these seats ended before the payment completed, so the payment ${refunding ? 'is being' : 'was'} refunded.`,
     details,
   );
 }
@@ -237,7 +246,7 @@ async function settle(payment, chargeId) {
     const charged = { chargeId, failureCode: null, failureMessage: null };
 
     if (row.status !== 'PENDING') {
-      // Released, or paid by another payment, while the customer was paying:
+      // Released, expired, or paid by another payment, while the customer was paying:
       // record that the money is owed back before asking the gateway for it.
       await tx.payment.update({
         where: { id: payment.id },
@@ -306,9 +315,7 @@ async function chargeSimulated({ bookingId, userId, paymentId, token }) {
     // the booking can't take it).
     const earlier = await gateway.findCharge(payment.id);
     if (earlier) return settle(payment, earlier.chargeId);
-    if (booking.status === 'CONFIRMED') throw conflict('ALREADY_PAID', 'This booking is already paid for');
-    if (booking.status !== 'PENDING') throw conflict('BOOKING_NOT_PAYABLE', 'This booking was released. Hold the seats again to pay.');
-    throw conflict('HOLD_EXPIRED', 'This hold has run out. Release it and hold the seats again.');
+    throw closedBookingError(booking);
   }
 
   let charge;
