@@ -10,7 +10,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 3 Redis seat locks     | ✅ done | Atomic Redis locks, race test with many concurrent users |
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
-| 5 Payments             | 🟡 5 of 6 | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds |
+| 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
 | 6 Expiry + consistency |         | Unpaid holds released, refunds when a payment fails mid-way |
 
 ## Stack
@@ -183,6 +183,7 @@ Each payment attempt is a row in `payments` (provider `razorpay` or `simulated`)
 | `npm run db:reset` | Delete all payments, bookings, shows and seats, then re-seed (users are kept) |
 | `npm run db:studio` | Browse data in Prisma Studio |
 | `npm run race` | Race test: many users try to hold one seat at once (server must be running) |
+| `npm run race:payments` | Payment race test: double payments, paying and cancelling at once (server must run with `PAYMENT_GATEWAY=simulated`) |
 
 ## Race test
 
@@ -231,3 +232,28 @@ numbers can't be compared with the Supabase baseline above, only with each other
 **Still correct:** exactly one winner and one active booking in every run.
 **About 3 times faster** here. Against Supabase the gain should be larger, since
 each database round trip saved is ~170 ms there, but that hasn't been measured yet.
+
+## Payment race test
+
+```bash
+PAYMENT_GATEWAY=simulated npm run dev                # in one terminal: the server, no real money
+npm run race:payments                                # 10 rounds of each scenario, show 1
+npm run race:payments -- --rounds 30 --clicks 8      # more rounds, more clicks at once
+npm run race:payments -- --jitter 0                  # release at exactly the same moment as paying
+```
+
+Like `npm run race`, it creates throwaway users in the database (emails end in
+`@payrace.ticketx.local`) and removes them at the end with their bookings and
+payments, putting their seats back on sale. Each scenario fires its requests at once:
+
+| | Scenario | Must end with |
+|-|----------|---------------|
+| A | One payment, N clicks at once | All answer CONFIRMED; the gateway charged once |
+| B | Two tabs: two payments for one booking, paid at once | One confirms, the other is refunded (`ALREADY_PAID_REFUNDED`) |
+| C | Pay and release a hold at the same moment | Booking CANCELLED, money back or never taken |
+| D | A paid booking cancelled N times while the payment is retried N times | CANCELLED, one charge, exactly one refund |
+| E | C, while another user grabs the same seat | The other user gets the seat and pays; it's never in two bookings |
+
+In C and E the release waits a random 0 to `--jitter` ms (default 700), so it lands before, during and after the payment. After every round the test checks the database against the gateway's ledger: a CONFIRMED booking keeps exactly one charge, every other booking keeps none, every charge and refund is recorded on its payment, no refund is still owed, and seats match their bookings.
+
+**Result** (local Postgres and Redis, 50 to 100 rounds per run, 3 runs): no problems. In C, about half the rounds paid first and were then cancelled and refunded; the rest were released while charging, and the charge was refunded.
