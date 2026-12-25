@@ -21,7 +21,14 @@ server {
     client_max_body_size 1m;
 
     resolver ${NGINX_LOCAL_RESOLVERS} valid=30s ipv6=off;
-    set $backend ${BACKEND_URL};
+    # Only the scheme and host of BACKEND_URL are used: a trailing slash or a
+    # path would otherwise replace every request's path (nginx sends a
+    # variable proxy_pass's URI as is).
+    set $backend_url ${BACKEND_URL};
+    set $backend $backend_url;
+    if ($backend_url ~ ^(https?://[^/]+)) {
+        set $backend $1;
+    }
     proxy_ssl_server_name on;
 
     # The API and the health check.

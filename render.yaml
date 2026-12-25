@@ -7,9 +7,9 @@
 #                  /api and /socket.io to ticketx-api
 #
 # Free web services can't receive private network traffic, so the web app
-# reaches the API at its public URL. If Render gives a service a different
-# URL than the one below (the name was taken), update BACKEND_URL and
-# CORS_ORIGIN to match.
+# reaches the API at its public URL. Render added a suffix to the API's
+# name (ticketx-api was taken), so BACKEND_URL below is its real address. If
+# a URL changes, update BACKEND_URL and CORS_ORIGIN to match.
 #
 # Values marked sync: false are asked for when the Blueprint is first created.
 
@@ -91,4 +91,4 @@ services:
       - key: PORT
         value: "10000"
       - key: BACKEND_URL
-        value: https://ticketx-api.onrender.com
+        value: https://ticketx-api-07fu.onrender.com
