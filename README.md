@@ -12,7 +12,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
 | 6 Expiry + consistency | ✅ done | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair, expiry race test |
-| 7 Admin                | 🟡 3 of 7 | Admin role, show photos in Supabase Storage, movie posters from TMDB; next: create / edit / cancel shows, sales, admin page |
+| 7 Admin                | 🟡 4 of 7 | Admin role, show photos in Supabase Storage, movie posters from TMDB, admin API to create / edit shows with sales; next: cancel a show, admin page |
 
 ## Stack
 
@@ -80,6 +80,23 @@ In Supabase: **Connect** (top bar) → **ORMs** → **Prisma**.
 | GET | `/api/bookings` | Bearer | Your bookings, newest first (latest 50). Optional `?status=PENDING\|CONFIRMED\|CANCELLED\|EXPIRED` |
 | GET | `/api/bookings/:bookingId` | Bearer | One of your bookings (someone else's returns 404) |
 | POST | `/api/bookings/:bookingId/cancel` | Bearer | Releases a pending hold, or cancels a paid booking until 2 hours before the show and refunds it in full. Safe to repeat |
+
+### Admin API
+
+Needs a Bearer token of an admin (`npm run admin:grant`): guests get 401, other users 403.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/admin` | Confirms the caller is an admin |
+| GET | `/api/admin/shows` | Every show, upcoming (soonest first) then past, each with `sales`: seats total / booked / held / available, confirmed bookings, revenue and refunds (paise) |
+| GET | `/api/admin/shows/:showId` | One show with `sales` |
+| POST | `/api/admin/shows` | `{ title, venue, startsAt, priceMinor, rows, seatsPerRow }` plus optional `imageUrl, posterUrl, description, tmdbId` → 201. `startsAt` needs a time zone (`2027-01-05T18:30:00+05:30`), in the next 2 years. Price ₹1 to ₹50,000 a seat in paise. Up to 26 rows (A-Z) of 40 seats |
+| PATCH | `/api/admin/shows/:showId` | Any of those fields except the seat layout, which is fixed once a show exists. `null` clears a picture, the description or `tmdbId`. Price changes don't touch existing bookings. A replaced photo is deleted from Storage unless another show uses it |
+| POST | `/api/admin/show-images` | The photo's bytes (JPEG, PNG or WebP, up to 5 MB) → 201 `{ url, path }` |
+| GET | `/api/admin/movies/search?q=&year=` | Movies from TMDB: `tmdbId`, title, year, overview, poster and backdrop URLs |
+| GET | `/api/admin/movies/:tmdbId` | One movie, with runtime and genres |
+
+Pictures on a show must be photos uploaded here or TMDB images; any other URL is refused.
 
 ### Live seat updates (Socket.IO)
 

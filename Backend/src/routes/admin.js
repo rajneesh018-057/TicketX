@@ -8,6 +8,8 @@ const authService = require('../services/authService');
 const config = require('../config');
 const { uploadShowImage } = require('../storage/showImages');
 const tmdb = require('../catalog/tmdb');
+const adminShows = require('../services/adminShowService');
+const { positiveInt } = require('../utils/validate');
 
 const router = express.Router();
 
@@ -27,6 +29,28 @@ router.post(
     res.status(201).json(await uploadShowImage(bytes));
   },
 );
+
+// GET /api/admin/shows  -> { shows: [...] }: every show, upcoming then past, each with `sales`
+router.get('/shows', async (req, res) => {
+  res.json({ shows: await adminShows.listShows() });
+});
+
+// GET /api/admin/shows/:showId  -> { show } with `sales`
+router.get('/shows/:showId', async (req, res) => {
+  res.json({ show: await adminShows.getShow(positiveInt(req.params.showId, 'showId')) });
+});
+
+// POST /api/admin/shows  { title, venue, startsAt, priceMinor, rows, seatsPerRow,
+//                          imageUrl?, posterUrl?, description?, tmdbId? }  -> 201 { show }
+router.post('/shows', async (req, res) => {
+  res.status(201).json({ show: await adminShows.createShow(req.body) });
+});
+
+// PATCH /api/admin/shows/:showId  { any of the fields above except rows and seatsPerRow }  -> { show }
+// null clears imageUrl, posterUrl, description or tmdbId.
+router.patch('/shows/:showId', async (req, res) => {
+  res.json({ show: await adminShows.editShow(positiveInt(req.params.showId, 'showId'), req.body) });
+});
 
 // GET /api/admin/movies/search?q=interstellar[&year=2014]  -> { movies: [...] } from TMDB
 router.get('/movies/search', async (req, res) => {
