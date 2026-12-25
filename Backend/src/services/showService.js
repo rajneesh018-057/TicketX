@@ -5,10 +5,10 @@ const { notFound } = require('../utils/errors');
 // A seat is free when it is not paid for and not part of any active booking.
 const freeSeatWhere = { status: 'AVAILABLE', bookingSeats: { none: { active: true } } };
 
-/** Upcoming shows with how many seats are still free to hold. */
+/** Upcoming shows, not cancelled, with how many seats are still free to hold. */
 async function listShows() {
   const shows = await prisma.show.findMany({
-    where: { startsAt: { gt: new Date() } },
+    where: { startsAt: { gt: new Date() }, cancelledAt: null },
     orderBy: { startsAt: 'asc' },
     include: { _count: { select: { seats: { where: freeSeatWhere } } } },
   });
@@ -29,7 +29,7 @@ async function getSeatMap(showId) {
   const [show, seats] = await Promise.all([
     prisma.show.findUnique({
       where: { id: showId },
-      select: { id: true, title: true, venue: true, startsAt: true, priceMinor: true, imageUrl: true, posterUrl: true, description: true },
+      select: { id: true, title: true, venue: true, startsAt: true, priceMinor: true, imageUrl: true, posterUrl: true, description: true, cancelledAt: true, cancelReason: true },
     }),
     prisma.seat.findMany({
       where: { showId },

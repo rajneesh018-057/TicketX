@@ -25,6 +25,7 @@ const REFUND_REASONS = {
   CUSTOMER_CANCELLED: 'CUSTOMER_CANCELLED',
   BOOKING_RELEASED: 'BOOKING_RELEASED',
   DUPLICATE_PAYMENT: 'DUPLICATE_PAYMENT',
+  SHOW_CANCELLED: 'SHOW_CANCELLED',
 };
 
 /** Refunds a REFUNDING payment in full and records it. Returns the payment as it is now. */

@@ -88,6 +88,10 @@ model Show {
   posterUrl   String?  @map("poster_url")
   description String?
   tmdbId      Int?     @map("tmdb_id")
+  // Set when an admin cancels the show: it is off sale, and its holds and
+  // paid bookings were cancelled, paid ones refunded (adminShowService.cancelShow).
+  cancelledAt  DateTime? @map("cancelled_at") @db.Timestamptz
+  cancelReason String?   @map("cancel_reason")
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
   seats      Seat[]
   bookings   Booking[]
@@ -207,6 +211,7 @@ model Payment {
   //   CUSTOMER_CANCELLED - the customer cancelled a paid booking
   //   BOOKING_RELEASED   - the hold was released while the customer was paying
   //   DUPLICATE_PAYMENT  - the booking had already been paid by another payment
+  //   SHOW_CANCELLED     - an admin cancelled the show
   refundReason   String?       @map("refund_reason")
   // When the gateway accepted the refund.
   refundedAt     DateTime?     @map("refunded_at") @db.Timestamptz

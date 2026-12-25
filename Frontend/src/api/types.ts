@@ -29,6 +29,12 @@ export type Show = {
   description: string | null
 }
 
+/** A show page's show: also says whether an admin cancelled it (then it can't be booked). */
+export type ShowDetails = Show & {
+  cancelledAt: string | null
+  cancelReason: string | null
+}
+
 export type ShowListItem = Show & {
   availableSeats: number
 }
@@ -44,7 +50,7 @@ export type Seat = {
 }
 
 export type SeatMap = {
-  show: Show
+  show: ShowDetails
   summary: { available: number; held: number; booked: number; total: number }
   seats: Seat[]
 }
@@ -60,7 +66,7 @@ export type Booking = {
   currency: string
   expiresAt: string
   createdAt: string
-  show: Pick<Show, 'id' | 'title' | 'venue' | 'startsAt'>
+  show: Pick<ShowDetails, 'id' | 'title' | 'venue' | 'startsAt' | 'cancelledAt'>
   seats: Pick<Seat, 'id' | 'label'>[]
   /** A paid booking can be cancelled for a full refund until this time. */
   cancelBy: string | null
@@ -70,7 +76,7 @@ export type Booking = {
 export type Refund = {
   /** PENDING: owed and being sent to Razorpay. ISSUED: Razorpay accepted it. */
   status: 'PENDING' | 'ISSUED'
-  reason: 'CUSTOMER_CANCELLED' | 'BOOKING_RELEASED' | 'DUPLICATE_PAYMENT'
+  reason: 'CUSTOMER_CANCELLED' | 'BOOKING_RELEASED' | 'DUPLICATE_PAYMENT' | 'SHOW_CANCELLED'
   amountMinor: number
   currency: string
   refundedAt: string | null

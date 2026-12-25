@@ -12,7 +12,8 @@ export type SeatChange = { at: number; seatIds: number[]; status: SeatStatus }
  *
  * `onStale` is called whenever the seat map may be out of date and should be
  * reloaded: after every (re)join, since changes made while not connected are
- * not resent, and when the server asks for it after a Redis outage.
+ * not resent, when the server asks for it after a Redis outage, and when the
+ * show is cancelled.
  *
  * `changes` are the updates received so far. Apply the ones that arrived after
  * the seat map's request started (applySeatChanges); call forget() with that
@@ -46,12 +47,16 @@ export function useLiveSeats(showId: number | null, onStale: () => void) {
     }
     const onOffline = () => setStatus('offline')
     const onResync = () => staleRef.current()
+    const onCancelled = (event: { showId: number }) => {
+      if (event.showId === showId) staleRef.current()
+    }
 
     socket.on('connect', join)
     socket.on('disconnect', onOffline)
     socket.on('connect_error', onOffline)
     socket.on('seats:changed', onChanged)
     socket.on('seats:resync', onResync)
+    socket.on('show:cancelled', onCancelled)
     if (socket.connected) join()
 
     return () => {
@@ -61,6 +66,7 @@ export function useLiveSeats(showId: number | null, onStale: () => void) {
       socket.off('connect_error', onOffline)
       socket.off('seats:changed', onChanged)
       socket.off('seats:resync', onResync)
+      socket.off('show:cancelled', onCancelled)
       if (socket.connected) socket.emit('show:leave', showId)
       releaseSocket()
       setStatus('connecting')

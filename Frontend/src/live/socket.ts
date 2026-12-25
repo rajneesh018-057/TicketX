@@ -11,6 +11,8 @@ type JoinReply = { ok: true; showId: number } | { ok: false; error: string }
 type ServerEvents = {
   'seats:changed': (change: SeatsChanged) => void
   'seats:resync': () => void
+  /** An admin cancelled the show: reload it. */
+  'show:cancelled': (event: { showId: number }) => void
 }
 type ClientEvents = {
   'show:join': (showId: number, ack: (reply: JoinReply) => void) => void

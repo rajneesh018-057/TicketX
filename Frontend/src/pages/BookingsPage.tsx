@@ -104,6 +104,9 @@ function BookingList({ bookings, onChange }: BookingListProps) {
               <Ticket stub={<SeatCount booking={booking} />}>
                 <BookingDetails booking={booking} />
                 {booking.status === 'EXPIRED' && <p className="mt-2">The hold ran out before it was paid, so the seats were released.</p>}
+                {booking.status === 'CANCELLED' && booking.show.cancelledAt && (
+                  <p className="mt-2 font-medium text-danger">This show was cancelled.</p>
+                )}
                 {booking.refunds.map((refund, i) => (
                   <RefundNote key={i} refund={refund} />
                 ))}

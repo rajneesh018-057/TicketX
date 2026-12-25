@@ -194,6 +194,7 @@ function captureIfAuthorized(rp, payment) {
 
 /** Why a booking can't be paid for, or null if it can. */
 function closedBookingError(booking) {
+  if (booking.show.cancelledAt) return conflict('SHOW_CANCELLED', 'This show was cancelled');
   if (booking.status === 'CONFIRMED') return conflict('ALREADY_PAID', 'This booking is already paid for');
   if (booking.status === 'EXPIRED' || booking.holdExpired) {
     return conflict('HOLD_EXPIRED', 'This hold ran out and its seats were released. Hold the seats again to pay.');

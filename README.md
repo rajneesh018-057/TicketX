@@ -12,7 +12,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
 | 6 Expiry + consistency | ✅ done | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair, expiry race test |
-| 7 Admin                | 🟡 4 of 7 | Admin role, show photos in Supabase Storage, movie posters from TMDB, admin API to create / edit shows with sales; next: cancel a show, admin page |
+| 7 Admin                | 🟡 5 of 7 | Admin role, show photos in Supabase Storage, movie posters from TMDB, admin API to create / edit / cancel shows with sales; next: admin page |
 
 ## Stack
 
@@ -92,11 +92,14 @@ Needs a Bearer token of an admin (`npm run admin:grant`): guests get 401, other 
 | GET | `/api/admin/shows/:showId` | One show with `sales` |
 | POST | `/api/admin/shows` | `{ title, venue, startsAt, priceMinor, rows, seatsPerRow }` plus optional `imageUrl, posterUrl, description, tmdbId` → 201. `startsAt` needs a time zone (`2027-01-05T18:30:00+05:30`), in the next 2 years. Price ₹1 to ₹50,000 a seat in paise. Up to 26 rows (A-Z) of 40 seats |
 | PATCH | `/api/admin/shows/:showId` | Any of those fields except the seat layout, which is fixed once a show exists. `null` clears a picture, the description or `tmdbId`. Price changes don't touch existing bookings. A replaced photo is deleted from Storage unless another show uses it |
+| POST | `/api/admin/shows/:showId/cancel` | `{ reason? }` → `{ show, cancel: { holdsReleased, bookingsCancelled, refundsStarted, alreadyCancelled } }`. Takes the show off sale, releases its holds, cancels its paid bookings and refunds them in full (reason `SHOW_CANCELLED`). Can't be undone, and a show that has started can't be cancelled. Safe to repeat |
 | POST | `/api/admin/show-images` | The photo's bytes (JPEG, PNG or WebP, up to 5 MB) → 201 `{ url, path }` |
 | GET | `/api/admin/movies/search?q=&year=` | Movies from TMDB: `tmdbId`, title, year, overview, poster and backdrop URLs |
 | GET | `/api/admin/movies/:tmdbId` | One movie, with runtime and genres |
 
 Pictures on a show must be photos uploaded here or TMDB images; any other URL is refused.
+
+**Cancelling a show** happens in one transaction: the show is marked cancelled, every hold and paid booking is cancelled, the seats are freed and each payment is marked REFUNDING. The refunds are then sent in the background, a few at a time; any that fail are retried by the refund loop, and `sales.refundsPending` shows how many are still owed. A hold being made at that moment either finishes first and is cancelled too, or waits and is refused (`SHOW_CANCELLED`): new holds lock the show row (`FOR KEY SHARE`), which the cancel takes `FOR UPDATE`. A payment still open for a cancelled hold is refused before any money is taken. Everyone watching the show gets a `show:cancelled` event and sees it cancelled; customers see it on My bookings with their refund.
 
 ### Live seat updates (Socket.IO)
 
@@ -108,6 +111,7 @@ Socket.IO runs on the API's port (`/socket.io`). No login is needed: watching se
 | client → server | `show:leave` | `showId` → ack `{ ok: true }` |
 | server → client | `seats:changed` | `{ showId, seatIds: [..], status: "HELD" \| "AVAILABLE" }` |
 | server → client | `seats:resync` | none: reload the seat map (sent after a Redis outage) |
+| server → client | `show:cancelled` | `{ showId }`: an admin cancelled the show; reload it |
 
 `seats:changed` is sent right after the database commits a hold or a release, so events arrive in the order the changes happened. It doesn't say who holds the seats. Refused holds send nothing. After a reconnect, reload the seat map: changes made while disconnected are not resent.
 
@@ -156,7 +160,7 @@ A paid booking can be cancelled from **My bookings** until 2 hours before the sh
 
 The database and the payment gateway can't share a transaction, so a refund happens in two steps (`src/payments/refunds.js`):
 
-1. One database transaction cancels the booking, frees its seats and marks the payment **REFUNDING** with a reason (`CUSTOMER_CANCELLED`, `BOOKING_RELEASED` or `DUPLICATE_PAYMENT`). From then on the refund is owed and can't be lost.
+1. One database transaction cancels the booking, frees its seats and marks the payment **REFUNDING** with a reason (`CUSTOMER_CANCELLED`, `BOOKING_RELEASED`, `DUPLICATE_PAYMENT` or `SHOW_CANCELLED`). From then on the refund is owed and can't be lost.
 2. The gateway is asked to refund, and the payment becomes **REFUNDED** with the gateway's refund id.
 
 If the gateway can't be reached, the cancel still succeeds and the booking shows the refund as on its way. A retry loop on the server (every minute), or the same cancel sent again, finishes it. Retrying never refunds twice: Razorpay accepts a full refund only once, and when it refuses a second one, the refund the earlier try made is looked up and recorded. The simulated gateway answers a second refund of the same charge with the first one.

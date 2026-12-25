@@ -35,7 +35,7 @@ const seatLabel = (seat) => `${seat.rowLabel}${seat.seatNumber}`;
 const TX_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
 
 const bookingInclude = {
-  show: { select: { id: true, title: true, venue: true, startsAt: true } },
+  show: { select: { id: true, title: true, venue: true, startsAt: true, cancelledAt: true } },
   seats: {
     include: { seat: { select: { id: true, rowLabel: true, seatNumber: true } } },
     orderBy: { seatId: 'asc' },
@@ -93,6 +93,8 @@ async function takenSeatLabels(seatIds) {
   return rows.map((r) => seatLabel(r.seat));
 }
 
+const showCancelled = () => conflict('SHOW_CANCELLED', 'This show was cancelled');
+
 const seatsTaken = (labels) =>
   conflict('SEAT_UNAVAILABLE', 'Some seats were just taken by someone else', { seats: labels });
 
@@ -130,7 +132,7 @@ async function createHold({ showId, userId, seatIds }) {
   const [show, seats, existingHold] = await Promise.all([
     prisma.show.findUnique({
       where: { id: showId },
-      select: { startsAt: true, priceMinor: true },
+      select: { startsAt: true, priceMinor: true, cancelledAt: true },
     }),
     prisma.seat.findMany({
       where: { showId, id: { in: seatIds } },
@@ -143,6 +145,7 @@ async function createHold({ showId, userId, seatIds }) {
   ]);
 
   if (!show) throw notFound('Show');
+  if (show.cancelledAt) throw showCancelled();
   if (show.startsAt <= new Date()) throw conflict('SHOW_STARTED', 'This show has already started');
 
   if (seats.length !== seatIds.length) {
@@ -166,17 +169,25 @@ async function createHold({ showId, userId, seatIds }) {
   }
 
   try {
-    const booking = await prisma.booking.create({
-      data: {
-        showId,
-        userId,
-        status: 'PENDING',
-        amountMinor: show.priceMinor * seatIds.length,
-        expiresAt: new Date(Date.now() + config.booking.holdTtlMs),
-        seats: { createMany: { data: seatIds.map((seatId) => ({ seatId })) } },
-      },
-      include: bookingInclude,
-    });
+    const booking = await prisma.$transaction(async (tx) => {
+      // An admin may be cancelling the show right now. It takes this row
+      // FOR UPDATE, so either the cancel waits for this hold and then cancels
+      // it too, or this waits for the cancel and sees the show is cancelled.
+      // KEY SHARE doesn't block other holds or edits to the show.
+      const [current] = await tx.$queryRaw`SELECT cancelled_at AS "cancelledAt" FROM shows WHERE id = ${showId} FOR KEY SHARE`;
+      if (current?.cancelledAt) throw showCancelled();
+      return tx.booking.create({
+        data: {
+          showId,
+          userId,
+          status: 'PENDING',
+          amountMinor: show.priceMinor * seatIds.length,
+          expiresAt: new Date(Date.now() + config.booking.holdTtlMs),
+          seats: { createMany: { data: seatIds.map((seatId) => ({ seatId })) } },
+        },
+        include: bookingInclude,
+      });
+    }, TX_OPTIONS);
     return toBookingView(booking);
   } catch (err) {
     // Another user's booking got one of these seats first.

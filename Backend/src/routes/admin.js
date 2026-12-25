@@ -52,6 +52,12 @@ router.patch('/shows/:showId', async (req, res) => {
   res.json({ show: await adminShows.editShow(positiveInt(req.params.showId, 'showId'), req.body) });
 });
 
+// POST /api/admin/shows/:showId/cancel  { reason? }  -> { show, cancel: { holdsReleased, bookingsCancelled, refundsStarted, alreadyCancelled } }
+// Takes the show off sale, releases holds, cancels paid bookings and refunds them. Can't be undone; safe to repeat.
+router.post('/shows/:showId/cancel', async (req, res) => {
+  res.json(await adminShows.cancelShow(positiveInt(req.params.showId, 'showId'), req.body ?? {}));
+});
+
 // GET /api/admin/movies/search?q=interstellar[&year=2014]  -> { movies: [...] } from TMDB
 router.get('/movies/search', async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';

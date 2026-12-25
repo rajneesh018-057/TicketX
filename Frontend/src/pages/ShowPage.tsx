@@ -176,71 +176,93 @@ function SeatPicker({ map, reloadMap, liveStatus }: SeatPickerProps) {
         </div>
       )}
 
-      <LiveNote status={liveStatus} />
-      <SeatGrid seats={seats} yours={yours} onToggle={ready && !hold && !holding ? toggle : undefined} />
-
-      <div
-        ref={panel}
-        tabIndex={-1}
-        role="region"
-        aria-label="Your seats"
-        className="sticky bottom-3 outline-none mx-auto mt-8 max-w-2xl drop-shadow-md"
-      >
-        {!ready ? null : hold ? (
-          <HoldTicket key={hold.id} booking={hold} onReleased={onReleased} onPaid={onPaid} onClosed={onClosed} />
-        ) : paid ? (
-          <Ticket stub={<span className="text-base font-semibold sm:text-lg">Paid</span>}>
-            <h2 className="mb-1 text-lg font-semibold">Your seats are booked</h2>
-            <BookingSeats booking={paid} />
-            <p className="mt-3">
+      {show.cancelledAt ? (
+        <div role="status" className="rounded-lg border-2 border-danger bg-card p-5 sm:p-6">
+          <h2 className="text-lg font-semibold text-danger">This show was cancelled</h2>
+          {show.cancelReason && <p className="mt-1">{show.cancelReason}</p>}
+          <p className="mt-3 text-ink-soft">
+            Seats can’t be booked. Everyone who paid gets a full refund automatically.{' '}
+            {loggedIn && (
               <Link to="/bookings" className="font-medium text-cobalt underline">
                 See my bookings
               </Link>
-            </p>
-          </Ticket>
-        ) : (
-          <Ticket
-            stub={
-              <>
-                <span className="text-base font-semibold sm:text-lg">
-                  {formatMoney(show.priceMinor * picked.length, show.currency)}
-                </span>
-                <span>{picked.length === 1 ? '1 seat' : `${picked.length} seats`}</span>
-              </>
-            }
+            )}
+          </p>
+          <p className="mt-3">
+            <Link to="/" className="font-medium text-cobalt underline">
+              See other shows
+            </Link>
+          </p>
+        </div>
+      ) : (
+        <>
+          <LiveNote status={liveStatus} />
+          <SeatGrid seats={seats} yours={yours} onToggle={ready && !hold && !holding ? toggle : undefined} />
+
+          <div
+            ref={panel}
+            tabIndex={-1}
+            role="region"
+            aria-label="Your seats"
+            className="sticky bottom-3 outline-none mx-auto mt-8 max-w-2xl drop-shadow-md"
           >
-            <p aria-live="polite" className={picked.length ? 'font-mono text-sm' : ''}>
-              {picked.length
-                ? picked.map((seat) => seat.label).join(', ')
-                : `Pick up to ${MAX_SEATS} seats. Each costs ${formatMoney(show.priceMinor, show.currency)}.`}
-            </p>
-            {lost.length > 0 && !message && (
-              <p role="status" className="mt-1 text-sm font-medium text-danger">
-                {lost.map((seat) => seat.label).join(', ')} {lost.length === 1 ? 'was' : 'were'} just taken by someone
-                else.
-              </p>
-            )}
-            <FormError>{message}</FormError>
-            {picked.length > 0 && (
-              <div className="mt-3">
-                {loggedIn ? (
-                  <Button onClick={holdPicked} pending={holding}>
-                    {holding ? 'Holding seats…' : 'Hold seats'}
-                  </Button>
-                ) : (
-                  <Link
-                    to="/login"
-                    state={{ from: `/shows/${show.id}?seats=${picked.map((seat) => seat.id).join(',')}` }}
-                    className={buttonStyle}
-                  >
-                    Log in to hold seats
+            {!ready ? null : hold ? (
+              <HoldTicket key={hold.id} booking={hold} onReleased={onReleased} onPaid={onPaid} onClosed={onClosed} />
+            ) : paid ? (
+              <Ticket stub={<span className="text-base font-semibold sm:text-lg">Paid</span>}>
+                <h2 className="mb-1 text-lg font-semibold">Your seats are booked</h2>
+                <BookingSeats booking={paid} />
+                <p className="mt-3">
+                  <Link to="/bookings" className="font-medium text-cobalt underline">
+                    See my bookings
                   </Link>
+                </p>
+              </Ticket>
+            ) : (
+              <Ticket
+                stub={
+                  <>
+                    <span className="text-base font-semibold sm:text-lg">
+                      {formatMoney(show.priceMinor * picked.length, show.currency)}
+                    </span>
+                    <span>{picked.length === 1 ? '1 seat' : `${picked.length} seats`}</span>
+                  </>
+                }
+              >
+                <p aria-live="polite" className={picked.length ? 'font-mono text-sm' : ''}>
+                  {picked.length
+                    ? picked.map((seat) => seat.label).join(', ')
+                    : `Pick up to ${MAX_SEATS} seats. Each costs ${formatMoney(show.priceMinor, show.currency)}.`}
+                </p>
+                {lost.length > 0 && !message && (
+                  <p role="status" className="mt-1 text-sm font-medium text-danger">
+                    {lost.map((seat) => seat.label).join(', ')} {lost.length === 1 ? 'was' : 'were'} just taken by someone
+                    else.
+                  </p>
                 )}
-              </div>
+                <FormError>{message}</FormError>
+                {picked.length > 0 && (
+                  <div className="mt-3">
+                    {loggedIn ? (
+                      <Button onClick={holdPicked} pending={holding}>
+                        {holding ? 'Holding seats…' : 'Hold seats'}
+                      </Button>
+                    ) : (
+                      <Link
+                        to="/login"
+                        state={{ from: `/shows/${show.id}?seats=${picked.map((seat) => seat.id).join(',')}` }}
+                        className={buttonStyle}
+                      >
+                        Log in to hold seats
+                      </Link>
+                    )}
+                  </div>
+                )}
+              </Ticket>
             )}
-          </Ticket>
-        )}
-      </div>
+          </div>
+        </>
+      )}
     </>
   )
 }

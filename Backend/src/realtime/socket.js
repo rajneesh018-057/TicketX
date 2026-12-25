@@ -100,7 +100,17 @@ function broadcastSeats(showId, seatIds, status) {
   }
 }
 
+/** Tells everyone watching the show that it was cancelled (they reload it). Never throws. */
+function broadcastShowCancelled(showId) {
+  if (!io) return;
+  try {
+    io.to(showRoom(showId)).emit('show:cancelled', { showId });
+  } catch (err) {
+    console.error('[realtime] broadcast failed:', err.message);
+  }
+}
+
 /** How many browsers are connected (all shows). */
 const connectedClients = () => (io ? io.engine.clientsCount : 0);
 
-module.exports = { initRealtime, closeRealtime, broadcastSeats, connectedClients, showRoom, getIO: () => io };
+module.exports = { initRealtime, closeRealtime, broadcastSeats, broadcastShowCancelled, connectedClients, showRoom, getIO: () => io };
