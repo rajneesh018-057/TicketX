@@ -1,7 +1,11 @@
-# Local infrastructure for TicketX. The database is Supabase; only Redis runs here.
+# Local infrastructure for TicketX. The database is Supabase (or any Postgres in Backend/.env).
 #
-#   docker compose up -d        start Redis
-#   docker compose down         stop it (data is kept in the redis-data volume)
+#   docker compose up -d                        start Redis only (for `npm run dev`)
+#   docker compose --profile app up -d --build  the whole app in containers: http://localhost:8080
+#   docker compose --profile app down           stop it (Redis data is kept in the redis-data volume)
+#
+# Migrations, once per release, before starting a new backend:
+#   docker compose --profile app run --rm backend npx prisma migrate deploy
 
 services:
   redis:
@@ -18,6 +22,43 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  # The API. Reads Backend/.env; the lines under `environment` override it for containers.
+  backend:
+    profiles: ["app"]
+    build: ./Backend
+    image: ticketx-backend
+    env_file: ./Backend/.env
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      REDIS_URL: redis://redis:6379
+      # Reached through the frontend's nginx: one proxy in front.
+      TRUST_PROXY: "1"
+      CORS_ORIGIN: http://localhost:8080
+      # http://localhost has no HTTPS. Behind HTTPS in a real deployment, leave this out (true in production).
+      COOKIE_SECURE: "false"
+    depends_on:
+      redis:
+        condition: service_healthy
+    # Not published: the browser reaches it through the frontend on :8080.
+    expose:
+      - "4000"
+    restart: unless-stopped
+
+  # The web app, and the proxy to the API.
+  frontend:
+    profiles: ["app"]
+    build: ./Frontend
+    image: ticketx-frontend
+    environment:
+      BACKEND_URL: http://backend:4000
+    ports:
+      - "8080:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

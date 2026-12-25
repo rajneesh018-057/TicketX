@@ -1,0 +1,12 @@
+# Secrets never go into the image: configuration comes from the environment.
+.env
+.env.*
+!.env.example
+*.crt
+*.pem
+
+node_modules
+generated
+*.log
+Dockerfile
+.dockerignore

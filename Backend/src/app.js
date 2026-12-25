@@ -13,6 +13,7 @@ const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
 const app = express();
 
 app.disable('x-powered-by');
+if (config.trustProxy) app.set('trust proxy', config.trustProxy);
 // credentials: true lets the browser send the refresh-token cookie.
 app.use(cors({ origin: config.corsOrigins, credentials: true }));
 // Before express.json: webhooks need the raw body to check their signature.

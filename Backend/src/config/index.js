@@ -31,6 +31,10 @@ module.exports = {
     .map((o) => o.trim())
     .filter(Boolean),
   currency: process.env.CURRENCY || 'INR',
+  // Proxies in front of the API (nginx, a load balancer) that it trusts to
+  // report the client's IP in X-Forwarded-For. 0 when it is reached directly.
+  // Rate limits count requests per client IP, so behind a proxy this must be set.
+  trustProxy: num(process.env.TRUST_PROXY, 0),
 
   // Runtime connection. On Supabase use the transaction pooler (port 6543).
   databaseUrl: process.env.DATABASE_URL,

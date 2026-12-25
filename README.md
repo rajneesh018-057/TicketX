@@ -229,6 +229,34 @@ The database's own rules already make the worst states impossible (a seat in two
 
 Only mechanical problems are repaired; anything about money is reported for a person, because the right fix depends on what actually happened. Repairs are safe while people are booking: each locks the row it fixes, checks again with a fresh read, and only then changes it, and every repaired seat is broadcast to people watching the show. Tested by repairing in a loop while payments and cancels ran, and with the check every 2 s during the payment race test: nothing was repaired by mistake.
 
+## Docker
+
+Both apps have a Dockerfile, and `docker-compose.yml` runs everything together:
+
+```bash
+docker compose --profile app up -d --build                     # Redis, the API and the web app
+docker compose --profile app run --rm backend npx prisma migrate deploy   # once per release
+# open http://localhost:8080
+docker compose --profile app down
+```
+
+`docker compose up -d` on its own still starts only Redis, for `npm run dev`.
+
+| Image | What's in it |
+|-------|--------------|
+| `Backend/Dockerfile` | Node 24, the API and Socket.IO on port 4000. It runs as a non-root user, has a health check on `/health`, and shuts down cleanly on SIGTERM. Settings come only from environment variables: no `.env` goes into the image. The Prisma CLI is kept in the image so the same image can run migrations. |
+| `Frontend/Dockerfile` | The built React app, served by nginx on `PORT` (default 8080). nginx forwards `/api`, `/health` and `/socket.io` (WebSocket) to `BACKEND_URL`, so the browser sees one site, as with Vite in development: no CORS, and the refresh cookie works. Built files are cached for a year; pages are never cached, so a new release shows at once. |
+
+Under Compose, the backend reads `Backend/.env` and overrides a few settings for containers:
+- `REDIS_URL` points to the `redis` service.
+- `TRUST_PROXY=1`: the API trusts nginx's `X-Forwarded-For`, so rate limits count real client IPs. Add one for each proxy in front, such as a platform's load balancer.
+- `CORS_ORIGIN` is `http://localhost:8080`.
+- `COOKIE_SECURE=false`, because `localhost` has no HTTPS. Behind HTTPS, leave it out: it defaults to true in production.
+
+**Building on OneDrive:** Docker's builder can't read OneDrive's cloud files, and the build fails with `invalid file request`. Build from a clone outside OneDrive, or let the deploy platform build from GitHub.
+
+**Tested** (local Postgres, simulated gateway, everything through nginx on :8080): `race:payments` passed, sign-up and the refresh cookie worked, Socket.IO connected over WebSocket, and the browser pay flow passed 10/10.
+
 ## Scripts
 
 | Script | Does |
