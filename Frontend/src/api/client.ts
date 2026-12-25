@@ -18,7 +18,8 @@ export class ApiError extends Error {
 }
 
 export type RequestOptions = {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PATCH'
+  /** Sent as JSON, except a Blob (e.g. a photo), which is sent as is with its own type. */
   body?: unknown
   token?: string
   signal?: AbortSignal
@@ -37,7 +38,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const { method = 'GET', body, token, signal } = options
 
   const headers: Record<string, string> = { ...options.headers }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const raw = body instanceof Blob
+  if (body !== undefined) headers['Content-Type'] = raw ? body.type || 'application/octet-stream' : 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
 
   let response: Response
@@ -46,7 +48,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     response = await fetch(BASE_URL + path, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
       credentials: 'include', // sends the refresh-token cookie to /api/auth
       signal,
     })

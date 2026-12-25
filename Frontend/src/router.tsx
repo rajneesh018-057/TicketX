@@ -3,6 +3,7 @@ import { GuestOnly, RequireAdmin, RequireUser } from './auth/guards'
 import { Layout } from './components/Layout'
 import { AboutPage } from './pages/AboutPage'
 import { AdminPage } from './pages/AdminPage'
+import { AdminShowPage, NewShowPage } from './pages/AdminShowPage'
 import { BookingsPage } from './pages/BookingsPage'
 import { ErrorPage } from './pages/ErrorPage'
 import { LoginPage } from './pages/LoginPage'
@@ -25,7 +26,11 @@ export const router = createBrowserRouter([
       },
       {
         element: <RequireAdmin />,
-        children: [{ path: 'admin', element: <AdminPage /> }],
+        children: [
+          { path: 'admin', element: <AdminPage /> },
+          { path: 'admin/shows/new', element: <NewShowPage /> },
+          { path: 'admin/shows/:showId', element: <AdminShowPage /> },
+        ],
       },
       {
         element: <GuestOnly />,

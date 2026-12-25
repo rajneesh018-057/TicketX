@@ -12,7 +12,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
 | 6 Expiry + consistency | ✅ done | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair, expiry race test |
-| 7 Admin                | 🟡 5 of 7 | Admin role, show photos in Supabase Storage, movie posters from TMDB, admin API to create / edit / cancel shows with sales; next: admin page |
+| 7 Admin                | 🟡 6 of 7 | Admin role, show photos in Supabase Storage, movie posters from TMDB, create / edit / cancel shows with sales, admin pages; next: final checks and deploy |
 
 ## Stack
 
@@ -80,6 +80,14 @@ In Supabase: **Connect** (top bar) → **ORMs** → **Prisma**.
 | GET | `/api/bookings` | Bearer | Your bookings, newest first (latest 50). Optional `?status=PENDING\|CONFIRMED\|CANCELLED\|EXPIRED` |
 | GET | `/api/bookings/:bookingId` | Bearer | One of your bookings (someone else's returns 404) |
 | POST | `/api/bookings/:bookingId/cancel` | Bearer | Releases a pending hold, or cancels a paid booking until 2 hours before the show and refunds it in full. Safe to repeat |
+
+### Admin pages
+
+Admins get an **Admin** link in the header (`npm run admin:grant -- <username>` makes someone an admin):
+
+- `/admin`: every show, upcoming then past, with its status (on sale, over, cancelled), money taken, refunds, and a seat bar in the seat map's colours.
+- `/admin/shows/new`: search TMDB for the movie (fills in the name, poster, wide picture and description), or upload your own photos; then venue, date and time (in your browser's time zone), price and seat layout.
+- `/admin/shows/:id`: sales, editing (everything except the seat layout), and cancelling, which explains what will happen and asks for a tick before it runs.
 
 ### Admin API
 

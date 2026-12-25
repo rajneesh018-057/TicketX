@@ -87,3 +87,54 @@ export type Health = {
   db: 'up' | 'down'
   redis: 'up' | 'down'
 }
+
+// ---- Admin (phase 7) ----------------------------------------------------------
+
+export type ShowSales = {
+  totalSeats: number
+  bookedSeats: number
+  heldSeats: number
+  availableSeats: number
+  confirmedBookings: number
+  /** Paid bookings still standing, in paise. */
+  revenueMinor: number
+  /** Paid back or being paid back, in paise. */
+  refundedMinor: number
+  /** Refunds owed but not yet accepted by the gateway. */
+  refundsPending: number
+}
+
+/** A show as admins see it: every column, whether it is over, and its sales. */
+export type AdminShow = ShowDetails & {
+  tmdbId: number | null
+  createdAt: string
+  past: boolean
+  sales: ShowSales
+}
+
+/** The fields a show is created or edited with. */
+export type ShowInput = {
+  title: string
+  venue: string
+  startsAt: string
+  priceMinor: number
+  imageUrl: string | null
+  posterUrl: string | null
+  description: string | null
+  tmdbId: number | null
+}
+
+export type CancelResult = {
+  show: AdminShow
+  cancel: { alreadyCancelled: boolean; holdsReleased: number; bookingsCancelled: number; refundsStarted: number }
+}
+
+/** A movie from TMDB, through /api/admin/movies. */
+export type Movie = {
+  tmdbId: number
+  title: string
+  year: number | null
+  overview: string | null
+  posterUrl: string | null
+  backdropUrl: string | null
+}
