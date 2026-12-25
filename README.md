@@ -261,7 +261,7 @@ Under Compose, the backend reads `Backend/.env` and overrides a few settings for
 
 `render.yaml` is a Render Blueprint for three free services in Singapore, next to the Supabase database:
 - `ticketx-redis`, a Key Value store: memory only, never evicts seat locks
-- `ticketx-api`, from `Backend/Dockerfile`: runs the migrations, then starts
+- `ticketx-api`, from `Backend/Dockerfile`: runs the migrations, then starts (`RUN_MIGRATIONS=true`; leave Docker Command empty)
 - `ticketx-web`, from `Frontend/Dockerfile`: forwards `/api` and `/socket.io` to the API's public URL. Free services can't receive private network traffic.
 
 1. Render Dashboard > **New** > **Blueprint**, connect this GitHub repo.

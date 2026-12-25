@@ -30,9 +30,6 @@ services:
     region: singapore
     dockerContext: ./Backend
     dockerfilePath: ./Backend/Dockerfile
-    # The free plan has no pre-deploy step: migrations run as the server starts.
-    # Prisma takes a lock, so two instances starting at once are safe.
-    dockerCommand: sh -c "npx prisma migrate deploy && exec node server.js"
     healthCheckPath: /health
     autoDeployTrigger: commit
     buildFilter:
@@ -43,6 +40,10 @@ services:
         value: production
       - key: PORT
         value: "10000"
+      # The free plan has no pre-deploy step: migrations run as the server
+      # starts (Backend/scripts/start.js). Leave Docker Command empty.
+      - key: RUN_MIGRATIONS
+        value: "true"
       # Supabase: the transaction pooler (port 6543) for the app...
       - key: DATABASE_URL
         sync: false
