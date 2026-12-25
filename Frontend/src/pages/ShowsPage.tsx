@@ -48,16 +48,31 @@ function ShowTicket({ show }: { show: ShowListItem }) {
         </>
       }
     >
-      <h2 className="font-display text-3xl leading-tight font-bold text-balance">
-        {/* The ::after covers the whole ticket, so all of it is clickable. */}
-        <Link to={`/shows/${show.id}`} className="after:absolute after:inset-0">
-          {show.title}
-        </Link>
-      </h2>
-      <p className="mt-1">{show.venue}</p>
-      <time dateTime={show.startsAt} className="mt-3 block font-mono text-sm text-ink-soft">
-        {formatDateTime(show.startsAt)}
-      </time>
+      {/* Phones: the photo is a strip above the title. Wider: a thumbnail beside it. */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
+        {show.imageUrl && (
+          // Decorative: the title next to it says what the show is.
+          <img
+            src={show.imageUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="aspect-[16/9] w-full shrink-0 rounded bg-paper object-cover sm:aspect-[4/3] sm:w-44"
+          />
+        )}
+        <div className="min-w-0">
+          <h2 className="font-display text-3xl leading-tight font-bold text-balance">
+            {/* The ::after covers the whole ticket, so all of it is clickable. */}
+            <Link to={`/shows/${show.id}`} className="after:absolute after:inset-0">
+              {show.title}
+            </Link>
+          </h2>
+          <p className="mt-1">{show.venue}</p>
+          <time dateTime={show.startsAt} className="mt-3 block font-mono text-sm text-ink-soft">
+            {formatDateTime(show.startsAt)}
+          </time>
+        </div>
+      </div>
     </Ticket>
   )
 }

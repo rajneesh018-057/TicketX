@@ -148,12 +148,20 @@ function SeatPicker({ map, reloadMap, liveStatus }: SeatPickerProps) {
   return (
     <>
       <PageTitle>{show.title}</PageTitle>
-      <p className="-mt-3 mb-10">
+      <p className={`-mt-3 ${show.imageUrl ? 'mb-6' : 'mb-10'}`}>
         {show.venue}
         <time dateTime={show.startsAt} className="block font-mono text-sm text-ink-soft">
           {formatDateTime(show.startsAt)}
         </time>
       </p>
+      {show.imageUrl && (
+        <img
+          src={show.imageUrl}
+          alt=""
+          decoding="async"
+          className="mb-10 h-44 w-full rounded-lg bg-card object-cover sm:h-64"
+        />
+      )}
 
       <LiveNote status={liveStatus} />
       <SeatGrid seats={seats} yours={yours} onToggle={ready && !hold && !holding ? toggle : undefined} />

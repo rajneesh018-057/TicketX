@@ -29,7 +29,7 @@ async function getSeatMap(showId) {
   const [show, seats] = await Promise.all([
     prisma.show.findUnique({
       where: { id: showId },
-      select: { id: true, title: true, venue: true, startsAt: true, priceMinor: true },
+      select: { id: true, title: true, venue: true, startsAt: true, priceMinor: true, imageUrl: true },
     }),
     prisma.seat.findMany({
       where: { showId },

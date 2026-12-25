@@ -93,6 +93,15 @@ module.exports = {
     checkEveryMs: num(process.env.CONSISTENCY_CHECK_MS, 5 * 60 * 1000),
   },
 
+  // Show photos: Supabase Storage in the same project as the database.
+  // Without these, the app works and shows have no photos; uploads answer 503.
+  storage: {
+    supabaseUrl: process.env.SUPABASE_URL || '',
+    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+    bucket: process.env.SHOW_IMAGES_BUCKET || 'show-images',
+    maxImageBytes: num(process.env.SHOW_IMAGE_MAX_BYTES, 5 * 1024 * 1024),
+  },
+
   auth: {
     accessTokenSecret: process.env.JWT_ACCESS_SECRET,
     accessTokenTtl: process.env.ACCESS_TOKEN_TTL || '15m',

@@ -22,6 +22,8 @@ export type Show = {
   startsAt: string
   priceMinor: number
   currency: string
+  /** Public URL of the show's photo, or null if it has none. */
+  imageUrl: string | null
 }
 
 export type ShowListItem = Show & {

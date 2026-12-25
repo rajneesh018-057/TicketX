@@ -12,7 +12,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
 | 6 Expiry + consistency | ✅ done | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair, expiry race test |
-| 7 Admin                | 🟡 1 of 6 | Admin role; next: show photos (Supabase Storage), create / edit / cancel shows, sales, admin page |
+| 7 Admin                | 🟡 2 of 6 | Admin role, show photos in Supabase Storage; next: create / edit / cancel shows, sales, admin page |
 
 ## Stack
 
@@ -294,6 +294,7 @@ On the free plan:
 | `npm run check:consistency` | Check the data for problems (report only; `-- --fix` repairs seats and seat locks). Exits 1 if anything needs a person |
 | `npm run race:payments` | Payment race test: double payments, paying and cancelling at once (server must run with `PAYMENT_GATEWAY=simulated`) |
 | `npm run admin:grant -- <username or email>` | Make a user an admin (`admin:revoke` takes it away). Uses `.env`'s database, so with the Supabase URLs it changes the live site |
+| `npm run shows:photo -- <show id> <image file>` | Put a photo (JPEG, PNG or WebP, up to 5 MB) on a show, or `--remove` it. Needs `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env` |
 | `npm run race:expiry` | Expiry race test: holds running out while money arrives, releases, retries and several servers at once (server must run with `PAYMENT_GATEWAY=simulated`) |
 
 ## Race test

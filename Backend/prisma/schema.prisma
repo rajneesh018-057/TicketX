@@ -81,6 +81,8 @@ model Show {
   venue      String
   startsAt   DateTime @map("starts_at") @db.Timestamptz
   priceMinor Int      @map("price_minor")
+  // Public URL of the show's photo in Supabase Storage (src/storage/showImages.js).
+  imageUrl   String?  @map("image_url")
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
   seats      Seat[]
   bookings   Booking[]

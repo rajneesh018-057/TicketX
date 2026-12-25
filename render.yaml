@@ -66,6 +66,12 @@ services:
         sync: false
       - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
+      # Show photos (Supabase Storage): Dashboard > Project Settings > API.
+      # The service role key stays on the server; never put it in the frontend.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
       # The web app's address: the browser's Origin on the API and Socket.IO.
       - key: CORS_ORIGIN
         value: https://ticketx-web.onrender.com

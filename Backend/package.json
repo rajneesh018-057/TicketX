@@ -19,7 +19,8 @@
     "race:expiry": "node loadtest/expiryRace.js",
     "check:consistency": "node scripts/checkConsistency.js",
     "admin:grant": "node scripts/setRole.js",
-    "admin:revoke": "node scripts/setRole.js --revoke"
+    "admin:revoke": "node scripts/setRole.js --revoke",
+    "shows:photo": "node scripts/setShowPhoto.js"
   },
   "engines": {
     "node": ">=20"
