@@ -20,7 +20,8 @@
     "check:consistency": "node scripts/checkConsistency.js",
     "admin:grant": "node scripts/setRole.js",
     "admin:revoke": "node scripts/setRole.js --revoke",
-    "shows:photo": "node scripts/setShowPhoto.js"
+    "shows:photo": "node scripts/setShowPhoto.js",
+    "shows:movie": "node scripts/setShowMovie.js"
   },
   "engines": {
     "node": ">=20"

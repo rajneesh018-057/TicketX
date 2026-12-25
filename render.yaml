@@ -72,6 +72,9 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
+      # Movie posters and descriptions: themoviedb.org > Settings > API.
+      - key: TMDB_API_KEY
+        sync: false
       # The web app's address: the browser's Origin on the API and Socket.IO.
       - key: CORS_ORIGIN
         value: https://ticketx-web.onrender.com

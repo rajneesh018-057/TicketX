@@ -81,8 +81,13 @@ model Show {
   venue      String
   startsAt   DateTime @map("starts_at") @db.Timestamptz
   priceMinor Int      @map("price_minor")
-  // Public URL of the show's photo in Supabase Storage (src/storage/showImages.js).
-  imageUrl   String?  @map("image_url")
+  // The wide picture: a photo in Supabase Storage (src/storage/showImages.js)
+  // or a movie's backdrop from TMDB (src/catalog/tmdb.js).
+  imageUrl    String?  @map("image_url")
+  // For movies, from TMDB: the portrait poster, an overview, and TMDB's id.
+  posterUrl   String?  @map("poster_url")
+  description String?
+  tmdbId      Int?     @map("tmdb_id")
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
   seats      Seat[]
   bookings   Booking[]

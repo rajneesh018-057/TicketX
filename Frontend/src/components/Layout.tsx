@@ -41,11 +41,16 @@ export function Layout() {
         <Outlet />
       </main>
 
-      {import.meta.env.DEV && (
-        <footer className="border-t border-rule py-4 font-mono text-xs text-ink-soft">
-          <ApiStatus />
-        </footer>
-      )}
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-rule py-4 text-sm text-ink-soft">
+        <Link to="/about" className="underline hover:text-ink">
+          About TicketX
+        </Link>
+        {import.meta.env.DEV && (
+          <span className="font-mono text-xs">
+            <ApiStatus />
+          </span>
+        )}
+      </footer>
       <ScrollRestoration />
     </div>
   )

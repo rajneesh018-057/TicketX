@@ -159,8 +159,21 @@ function SeatPicker({ map, reloadMap, liveStatus }: SeatPickerProps) {
           src={show.imageUrl}
           alt=""
           decoding="async"
-          className="mb-10 h-44 w-full rounded-lg bg-card object-cover sm:h-64"
+          className={`h-44 w-full rounded-lg bg-card object-cover sm:h-64 ${show.posterUrl || show.description ? 'mb-6' : 'mb-10'}`}
         />
+      )}
+      {(show.posterUrl || show.description) && (
+        <div className="mb-10 flex items-start gap-5 sm:gap-6">
+          {show.posterUrl && (
+            <img
+              src={show.posterUrl}
+              alt={`Poster for ${show.title}`}
+              decoding="async"
+              className={`relative aspect-[2/3] w-24 shrink-0 rounded-md bg-card object-cover shadow-md ring-4 ring-paper sm:w-36 ${show.imageUrl ? '-mt-16 ml-3 sm:-mt-24 sm:ml-6' : ''}`}
+            />
+          )}
+          {show.description && <p className="max-w-prose leading-relaxed">{show.description}</p>}
+        </div>
       )}
 
       <LiveNote status={liveStatus} />

@@ -22,8 +22,11 @@ export type Show = {
   startsAt: string
   priceMinor: number
   currency: string
-  /** Public URL of the show's photo, or null if it has none. */
+  /** The wide picture: an uploaded photo or a movie's backdrop. Null if none. */
   imageUrl: string | null
+  /** For movies (from TMDB): the portrait poster and an overview. */
+  posterUrl: string | null
+  description: string | null
 }
 
 export type ShowListItem = Show & {

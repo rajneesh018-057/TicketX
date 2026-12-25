@@ -102,6 +102,14 @@ module.exports = {
     maxImageBytes: num(process.env.SHOW_IMAGE_MAX_BYTES, 5 * 1024 * 1024),
   },
 
+  // TMDB (The Movie Database): posters and details for movies. Either a v3
+  // API key or a v4 read access token. Without it, movie search answers 503.
+  tmdb: {
+    apiKey: process.env.TMDB_API_KEY || '',
+    apiUrl: process.env.TMDB_API_URL || 'https://api.themoviedb.org/3',
+    language: process.env.TMDB_LANGUAGE || 'en-US',
+  },
+
   auth: {
     accessTokenSecret: process.env.JWT_ACCESS_SECRET,
     accessTokenTtl: process.env.ACCESS_TOKEN_TTL || '15m',

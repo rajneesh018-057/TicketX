@@ -48,9 +48,17 @@ function ShowTicket({ show }: { show: ShowListItem }) {
         </>
       }
     >
-      {/* Phones: the photo is a strip above the title. Wider: a thumbnail beside it. */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
-        {show.imageUrl && (
+      {/* A poster sits beside the title. A wide photo: a strip above it on phones, a thumbnail beside it on wider screens. */}
+      <div className={`flex gap-4 sm:gap-6 ${show.posterUrl ? 'items-start' : 'flex-col sm:flex-row sm:items-start'}`}>
+        {show.posterUrl ? (
+          <img
+            src={show.posterUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="aspect-[2/3] w-20 shrink-0 rounded bg-paper object-cover shadow-sm sm:w-28"
+          />
+        ) : show.imageUrl && (
           // Decorative: the title next to it says what the show is.
           <img
             src={show.imageUrl}
@@ -71,6 +79,9 @@ function ShowTicket({ show }: { show: ShowListItem }) {
           <time dateTime={show.startsAt} className="mt-3 block font-mono text-sm text-ink-soft">
             {formatDateTime(show.startsAt)}
           </time>
+          {show.description && (
+            <p className="mt-3 hidden max-w-prose text-sm text-ink-soft sm:line-clamp-2">{show.description}</p>
+          )}
         </div>
       </div>
     </Ticket>

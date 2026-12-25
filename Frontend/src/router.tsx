@@ -1,6 +1,7 @@
 import { createBrowserRouter } from 'react-router'
 import { GuestOnly, RequireAdmin, RequireUser } from './auth/guards'
 import { Layout } from './components/Layout'
+import { AboutPage } from './pages/AboutPage'
 import { AdminPage } from './pages/AdminPage'
 import { BookingsPage } from './pages/BookingsPage'
 import { ErrorPage } from './pages/ErrorPage'
@@ -17,6 +18,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <ShowsPage /> },
       { path: 'shows/:showId', element: <ShowPage /> },
+      { path: 'about', element: <AboutPage /> },
       {
         element: <RequireUser />,
         children: [{ path: 'bookings', element: <BookingsPage /> }],
