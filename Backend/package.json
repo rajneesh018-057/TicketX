@@ -16,6 +16,7 @@
     "db:studio": "prisma studio",
     "race": "node loadtest/race.js",
     "race:payments": "node loadtest/paymentRace.js",
+    "race:expiry": "node loadtest/expiryRace.js",
     "check:consistency": "node scripts/checkConsistency.js"
   },
   "engines": {

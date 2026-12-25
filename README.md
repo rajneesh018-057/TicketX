@@ -11,7 +11,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
-| 6 Expiry + consistency | 🟡 4 of 5 | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair; next: race tests |
+| 6 Expiry + consistency | ✅ done | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair, expiry race test |
 
 ## Stack
 
@@ -110,7 +110,7 @@ Socket.IO runs on the API's port (`/socket.io`). No login is needed: watching se
 
 Errors always look like `{ "error": { "code": "NOT_FOUND", "message": "..." } }`.
 
-## Payments (phase 5, in progress)
+## Payments (phase 5)
 
 `PAYMENT_GATEWAY` picks how payments are taken: `razorpay` (the default when `RAZORPAY_KEY_ID` is set) or `simulated` (no account, no real money; for tests and demos). The server refuses to start with any other value, or with `razorpay` and no keys. `POST /api/bookings/:id/payments` answers with `checkout.provider`, so the frontend knows which way to pay.
 
@@ -172,7 +172,7 @@ Like real providers, the gateway honours idempotency keys: charging again with a
 
 Each payment attempt is a row in `payments` (provider `razorpay` or `simulated`). The database allows **at most one SUCCEEDED payment per booking** (`payments_one_success_per_booking`, a partial unique index), so a booking can't be charged twice even by two different requests.
 
-## Expiry and consistency (phase 6, in progress)
+## Expiry and consistency (phase 6)
 
 ### Holds that run out
 
@@ -242,6 +242,7 @@ Only mechanical problems are repaired; anything about money is reported for a pe
 | `npm run race` | Race test: many users try to hold one seat at once (server must be running) |
 | `npm run check:consistency` | Check the data for problems (report only; `-- --fix` repairs seats and seat locks). Exits 1 if anything needs a person |
 | `npm run race:payments` | Payment race test: double payments, paying and cancelling at once (server must run with `PAYMENT_GATEWAY=simulated`) |
+| `npm run race:expiry` | Expiry race test: holds running out while money arrives, releases, retries and several servers at once (server must run with `PAYMENT_GATEWAY=simulated`) |
 
 ## Race test
 
@@ -315,3 +316,31 @@ payments, putting their seats back on sale. Each scenario fires its requests at 
 In C and E the release waits a random 0 to `--jitter` ms (default 700), so it lands before, during and after the payment. After every round the test checks the database against the gateway's ledger: a CONFIRMED booking keeps exactly one charge, every other booking keeps none, every charge and refund is recorded on its payment, no refund is still owed, and seats match their bookings.
 
 **Result** (local Postgres and Redis, 50 to 100 rounds per run, 3 runs): no problems. In C, about half the rounds paid first and were then cancelled and refunded; the rest were released while charging, and the charge was refunded.
+
+## Expiry race test
+
+```bash
+PAYMENT_GATEWAY=simulated npm run dev                # in one terminal: the server, no real money
+npm run race:expiry                                  # 10 rounds of each scenario, show 1
+npm run race:expiry -- --rounds 30 --jitter 1500     # more rounds, racers spread over 1.5 s
+npm run race:expiry -- --jitter 0                    # everything at exactly the same moment
+```
+
+It uses the same `.env` as the server (and the same `HOLD_PAYMENT_GRACE_MS`). Holds
+are made to run out by moving their `expires_at` into the past, so nothing waits
+minutes. The script also plays extra servers: it runs the expiry sweep and the
+payment reconciler itself, alongside the server's own loops, while customers'
+requests go to the server. Throwaway users end in `@expiryrace.ticketx.local`
+and are removed at the end, like the payment race test.
+
+| | Scenario | Must end with |
+|-|----------|---------------|
+| F | Paid, but the reply was lost; the hold runs out past its grace. Then the customer retries, a sweep and a reconcile at once | CONFIRMED with one charge kept, or EXPIRED with the charge refunded and the seat free |
+| G | A hold that ran out is swept and released at once, while another user grabs the seat | EXPIRED or CANCELLED; the other user gets the seat and pays; it's never in two bookings |
+| H | Six holds in mixed states (unpaid, paid past grace, paid within grace, paid and still held); 3 sweeps, 2 reconcilers and the customers' retries at once | Each in a state allowed for it; paid within grace or still held always CONFIRMED |
+| I | Paid with a lost reply a second before the hold ran out; the customer closed the tab. 3 sweeps at once, then the reconciler | Always CONFIRMED: the grace period keeps the sweeps away |
+| J | An unpaid hold past its grace; the customer clicks Pay while 2 sweeps and a reconcile run | EXPIRED, never charged, the click answers `HOLD_EXPIRED` |
+
+Every racer starts after a random 0 to `--jitter` ms (default 500). After each round the same money and seat checks as the payment race test run, and at the end no seat may be in two active bookings.
+
+**Result** (local Postgres and Redis, 3 runs: jitter 500, 0 and 1500, server sweeping every 1 s and every 15 s): no problems, and `check:consistency` afterwards found nothing. In F, with the server's sweep every second most rounds ran out first and were refunded; with the normal 15 s sweep and 1.5 s jitter it was half confirmed, half refunded.

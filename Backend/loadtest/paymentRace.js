@@ -21,144 +21,22 @@
  *   E  pay, release and grab         C, while another user tries to hold the same seat
  */
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
-const config = require('../src/config');
 const { prisma } = require('../src/db/prisma');
-const { connectRedis, closeRedis } = require('../src/redis/client');
-const { unlockSeats } = require('../src/redis/seatLocks');
+const { intOpt, sleep, label, createKit, stateOf, checkMoney, checkSeats } = require('./raceKit');
 
-// ---------------------------------------------------------------------------
-// Options
-// ---------------------------------------------------------------------------
-const argv = process.argv.slice(2);
-const opt = (name, fallback) => {
-  const i = argv.indexOf(`--${name}`);
-  return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : fallback;
-};
-const BASE = opt('url', `http://localhost:${config.port}`).replace(/\/$/, '');
-const ROUNDS = Number(opt('rounds', 10));
-const CLICKS = Number(opt('clicks', 5));
-const SHOW = Number(opt('show', 1));
+const ROUNDS = intOpt('rounds', 10, 1, 200);
+const CLICKS = intOpt('clicks', 5, 2, 50);
 // In C and E the release waits a random 0..JITTER ms, so it lands before, during
 // and after the payment (a charge takes about GATEWAY_LATENCY_MS * 2 on the server).
-const JITTER = Number(opt('jitter', 700));
-
-if (!Number.isInteger(ROUNDS) || ROUNDS < 1 || ROUNDS > 200) {
-  console.error('--rounds must be between 1 and 200');
-  process.exit(1);
-}
-if (!Number.isInteger(JITTER) || JITTER < 0 || JITTER > 10000) {
-  console.error('--jitter must be between 0 and 10000 (ms)');
-  process.exit(1);
-}
-if (!Number.isInteger(CLICKS) || CLICKS < 2 || CLICKS > 50) {
-  console.error('--clicks must be between 2 and 50');
-  process.exit(1);
-}
+const JITTER = intOpt('jitter', 700, 0, 10000, ' (ms)');
 
 // Throwaway users are recognisable by this email domain.
-const RACE_DOMAIN = '@payrace.ticketx.local';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-const tokenFor = (user) =>
-  jwt.sign({ username: user.username }, config.auth.accessTokenSecret, {
-    algorithm: 'HS256',
-    subject: user.id,
-    issuer: 'ticketx',
-    expiresIn: '30m',
-  });
-
-async function call(method, path, token, body, headers = {}) {
-  try {
-    const res = await fetch(BASE + path, {
-      method,
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    return { status: res.status, body: await res.json().catch(() => null) };
-  } catch (err) {
-    return { status: 'NETWORK_ERROR', body: { error: { code: err.message } } };
-  }
-}
-/** "200", or "409 ALREADY_PAID_REFUNDED": how a response is counted. */
-const label = (r) => (r.body?.error ? `${r.status} ${r.body.error.code}` : String(r.status));
-
-const hold = (token, seatId) => call('POST', `/api/shows/${SHOW}/holds`, token, { seatIds: [seatId] });
-const start = (token, bookingId) =>
-  call('POST', `/api/bookings/${bookingId}/payments`, token, undefined, { 'idempotency-key': crypto.randomUUID() });
-const charge = (token, bookingId, paymentId) =>
-  call('POST', `/api/bookings/${bookingId}/payments/${paymentId}/charge`, token, { token: 'tok_success' });
-const cancel = (token, bookingId) => call('POST', `/api/bookings/${bookingId}/cancel`, token);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const kit = createKit({ domain: '@payrace.ticketx.local', prefix: 'pay' });
+const { hold, start, charge, cancel, freeSeat, holdAndStart } = kit;
 const cancelSoon = async (token, bookingId) => {
   await sleep(Math.random() * JITTER);
   return cancel(token, bookingId);
 };
-
-async function freeSeat() {
-  const map = await fetch(`${BASE}/api/shows/${SHOW}/seats`).then((r) => r.json());
-  if (!map.seats) throw new Error(`Could not load show ${SHOW}: ${JSON.stringify(map)}`);
-  const seat = map.seats.find((s) => s.status === 'AVAILABLE');
-  if (!seat) throw new Error(`No available seat left in show ${SHOW}. Try --show or fewer --rounds.`);
-  return seat;
-}
-
-/** Holds a free seat and starts paying for it. */
-async function holdAndStart(user) {
-  const seat = await freeSeat();
-  const h = await hold(user.token, seat.id);
-  if (h.status !== 201) throw new Error(`hold failed: ${label(h)}`);
-  const s = await start(user.token, h.body.booking.id);
-  if (s.status !== 201) throw new Error(`starting the payment failed: ${label(s)}`);
-  if (s.body.checkout.provider !== 'simulated') {
-    throw new Error('The server takes real payments. Restart it with PAYMENT_GATEWAY=simulated to run this test.');
-  }
-  return { seat, bookingId: h.body.booking.id, paymentId: s.body.checkout.paymentId };
-}
-
-/** What the database and the gateway hold for one booking now. */
-async function stateOf(bookingId) {
-  const booking = await prisma.booking.findUnique({
-    where: { id: bookingId },
-    include: { payments: true, seats: { include: { seat: true } } },
-  });
-  const charges = await prisma.simGatewayCharge.findMany({
-    where: { idempotencyKey: { in: booking.payments.map((p) => p.id) } },
-  });
-  return { booking, charges, kept: charges.filter((c) => !c.refundId).length };
-}
-
-/**
- * The money rule for one booking: kept only if it's CONFIRMED, exactly once,
- * and every payment agrees with the gateway's ledger.
- */
-function checkMoney({ booking, charges, kept }) {
-  const problems = [];
-  const want = booking.status === 'CONFIRMED' ? 1 : 0;
-  if (kept !== want) problems.push(`${booking.status} booking keeps ${kept} charge(s), expected ${want}`);
-  const succeeded = booking.payments.filter((p) => p.status === 'SUCCEEDED').length;
-  if (succeeded !== want) problems.push(`${succeeded} SUCCEEDED payment(s), expected ${want}`);
-  for (const c of charges) {
-    const p = booking.payments.find((x) => x.id === c.idempotencyKey);
-    if (p.chargeId !== c.id) problems.push(`gateway charge ${c.id} is not recorded on payment ${p.id} (${p.status})`);
-    else if (c.refundId && !(p.status === 'REFUNDED' && p.refundId === c.refundId)) problems.push(`refund ${c.refundId} not recorded (${p.status})`);
-    else if (!c.refundId && p.status !== 'SUCCEEDED') problems.push(`payment ${p.id} is ${p.status} but its charge was not refunded`);
-  }
-  if (booking.payments.some((p) => p.status === 'REFUNDING')) problems.push('a refund is still owed');
-  return problems;
-}
-
-/** The seat rule: a CONFIRMED booking's seat is BOOKED and held; a CANCELLED one lets go of it. */
-function checkSeats({ booking }) {
-  const problems = [];
-  for (const bs of booking.seats) {
-    if (booking.status === 'CONFIRMED' && !(bs.active && bs.seat.status === 'BOOKED')) problems.push(`seat ${bs.seat.label} not BOOKED`);
-    if (booking.status === 'CANCELLED' && bs.active) problems.push(`cancelled booking still holds ${bs.seat.label}`);
-  }
-  return problems;
-}
 
 // ---------------------------------------------------------------------------
 // Scenarios: each round returns { outcome, problems }
@@ -288,102 +166,6 @@ const scenarios = [
   },
 ];
 
-// ---------------------------------------------------------------------------
-// Setup and cleanup
-// ---------------------------------------------------------------------------
-async function removeRaceUsers() {
-  const users = await prisma.user.findMany({ where: { email: { endsWith: RACE_DOMAIN } }, select: { id: true } });
-  if (!users.length) return 0;
-  const ids = users.map((u) => u.id);
-  const bookings = await prisma.booking.findMany({
-    where: { userId: { in: ids } },
-    select: { userId: true, showId: true, status: true, seats: { select: { seatId: true } } },
-  });
-  // Seat locks in Redis, then the seats these users bought go back on sale.
-  for (const b of bookings) {
-    await unlockSeats({ showId: b.showId, seatIds: b.seats.map((s) => s.seatId), owner: b.userId });
-  }
-  const sold = bookings.filter((b) => b.status === 'CONFIRMED').flatMap((b) => b.seats.map((s) => s.seatId));
-  const payments = await prisma.payment.findMany({ where: { userId: { in: ids } }, select: { id: true } });
-  await prisma.$transaction([
-    prisma.seat.updateMany({ where: { id: { in: sold } }, data: { status: 'AVAILABLE' } }),
-    prisma.simGatewayCharge.deleteMany({ where: { idempotencyKey: { in: payments.map((p) => p.id) } } }),
-    prisma.payment.deleteMany({ where: { userId: { in: ids } } }),
-    prisma.booking.deleteMany({ where: { userId: { in: ids } } }),
-  ]);
-  const { count } = await prisma.user.deleteMany({ where: { id: { in: ids } } });
-  return count;
-}
-
-async function createUsers(n) {
-  const tag = Math.random().toString(36).slice(2, 6);
-  await prisma.user.createMany({
-    data: Array.from({ length: n }, (_, i) => ({
-      email: `pay_${tag}_${i}${RACE_DOMAIN}`,
-      username: `p${tag}${i}`.slice(0, 12),
-      passwordHash: '!', // not a valid hash: these accounts can never log in
-    })),
-  });
-  const users = await prisma.user.findMany({
-    where: { email: { startsWith: `pay_${tag}_`, endsWith: RACE_DOMAIN } },
-    select: { id: true, username: true },
-  });
-  return users.map((u) => ({ ...u, token: tokenFor(u) }));
-}
-
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
-async function main() {
-  const health = await fetch(`${BASE}/health`).then((r) => r.json()).catch(() => null);
-  if (!health?.ok) throw new Error(`Server not reachable at ${BASE}. Start it with: PAYMENT_GATEWAY=simulated npm run dev`);
-  await connectRedis();
-
-  const leftovers = await removeRaceUsers();
-  if (leftovers) console.log(`(removed ${leftovers} users left over from an earlier run)`);
-
-  const needed = scenarios.reduce((n, s) => n + s.users * ROUNDS, 0);
-  if (needed > 9000) throw new Error('Too many rounds');
-  process.stdout.write(`Creating ${needed} test users... `);
-  const pool = await createUsers(needed);
-  console.log('done');
-
-  let failed = 0;
-  try {
-    console.log(`\n${ROUNDS} rounds of each scenario, show ${SHOW}, ${BASE}`);
-    for (const s of scenarios) {
-      const outcomes = {};
-      const problems = [];
-      const t0 = performance.now();
-      for (let r = 0; r < ROUNDS; r++) {
-        const users = pool.splice(0, s.users);
-        const result = await s.round(users);
-        outcomes[result.outcome] = (outcomes[result.outcome] || 0) + 1;
-        for (const p of result.problems) problems.push(`round ${r + 1}: ${p}`);
-      }
-      failed += problems.length;
-      console.log(`\n${s.id}  ${s.name}  (${Math.round(performance.now() - t0)} ms)`);
-      for (const [outcome, n] of Object.entries(outcomes)) console.log(`   ${String(n).padStart(4)}  ${outcome}`);
-      console.log(problems.length ? problems.map((p) => `   FAIL ${p}`).join('\n') : '   ok');
-    }
-
-    // Across everything the test did: no seat sold twice.
-    const twice = await prisma.$queryRaw`
-      SELECT seat_id FROM booking_seats WHERE active GROUP BY seat_id HAVING count(*) > 1`;
-    console.log(`\nSeats in more than one active booking: ${twice.length}`);
-    failed += twice.length;
-
-    console.log(failed ? `\nFAIL: ${failed} problem(s) found.` : '\nPASS: no money lost or taken twice, no seat sold twice.');
-    process.exitCode = failed ? 1 : 0;
-  } finally {
-    const removed = await removeRaceUsers();
-    console.log(`\nCleanup: removed ${removed} test users, their bookings and payments; their seats are on sale again.`);
-  }
-}
-
-main()
-  .catch((err) => {
-    console.error(`\nError: ${err.message}`);
-    process.exitCode = 1;
-  })
-  .finally(() => Promise.allSettled([prisma.$disconnect(), closeRedis()]));
+kit.main(() =>
+  kit.run({ scenarios, rounds: ROUNDS, pass: 'no money lost or taken twice, no seat sold twice.' }),
+);
