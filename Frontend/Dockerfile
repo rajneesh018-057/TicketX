@@ -23,7 +23,8 @@ RUN npm run build
 FROM nginx:1.29-alpine
 # Where the API is, and the port to listen on (platforms often set PORT).
 ENV BACKEND_URL=http://backend:4000 \
-    PORT=8080
+    PORT=8080 \
+    NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 # The nginx image fills ${BACKEND_URL} and ${PORT} into this at start.
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html

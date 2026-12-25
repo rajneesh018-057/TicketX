@@ -257,6 +257,28 @@ Under Compose, the backend reads `Backend/.env` and overrides a few settings for
 
 **Tested** (local Postgres, simulated gateway, everything through nginx on :8080): `race:payments` passed, sign-up and the refresh cookie worked, Socket.IO connected over WebSocket, and the browser pay flow passed 10/10.
 
+### Deploy on Render
+
+`render.yaml` is a Render Blueprint for three free services in Singapore, next to the Supabase database:
+- `ticketx-redis`, a Key Value store: memory only, never evicts seat locks
+- `ticketx-api`, from `Backend/Dockerfile`: runs the migrations, then starts
+- `ticketx-web`, from `Frontend/Dockerfile`: forwards `/api` and `/socket.io` to the API's public URL. Free services can't receive private network traffic.
+
+1. Render Dashboard > **New** > **Blueprint**, connect this GitHub repo.
+2. Fill in the values it asks for:
+   - `DATABASE_URL`: Supabase transaction pooler, port 6543
+   - `DIRECT_URL`: Supabase session pooler, port 5432
+   - `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`: test keys
+   - `RAZORPAY_WEBHOOK_SECRET`: may stay empty, and then the webhook answers 503.
+
+   `JWT_ACCESS_SECRET` is generated for you.
+3. When it's live, open `https://ticketx-web.onrender.com`. If Render chose different URLs, set `BACKEND_URL` on ticketx-web and `CORS_ORIGIN` on ticketx-api to match.
+
+On the free plan:
+- **Spin-down:** a service spins down after 15 minutes without traffic, and the first request after that takes about a minute.
+- **Background loops:** while the API is asleep, its loops (expiry, reconcile, consistency) don't run. Holds that ran out are still refused at payment, and the loops catch up when it wakes.
+- **Pushes to `main`:** each one redeploys the service whose folder changed.
+
 ## Scripts
 
 | Script | Does |
