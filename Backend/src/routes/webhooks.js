@@ -13,7 +13,15 @@ router.post('/razorpay', express.raw({ type: '*/*', limit: '1mb' }), async (req,
     throw new AppError(503, 'WEBHOOK_NOT_CONFIGURED', 'Set RAZORPAY_WEBHOOK_SECRET to receive Razorpay webhooks');
   }
   const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-  if (!isValidWebhookSignature(raw, req.get('x-razorpay-signature'))) {
+  const signature = req.get('x-razorpay-signature');
+  if (!isValidWebhookSignature(raw, signature)) {
+    // Logged, so a secret that differs between Razorpay and RAZORPAY_WEBHOOK_SECRET
+    // shows up in the logs. Never the secret or the expected signature.
+    console.warn(
+      `[webhook] refused: invalid signature (event id ${req.get('x-razorpay-event-id') ?? 'none'}, ` +
+        `signature ${signature ? 'present' : 'missing'}, ${raw.length} bytes). ` +
+        'If this is Razorpay, the secret in its dashboard differs from RAZORPAY_WEBHOOK_SECRET.',
+    );
     throw new AppError(400, 'INVALID_SIGNATURE', 'The webhook signature is not valid');
   }
   let event;
