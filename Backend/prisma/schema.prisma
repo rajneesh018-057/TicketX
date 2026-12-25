@@ -24,12 +24,20 @@ datasource db {
 // Auth
 // ---------------------------------------------------------------------------
 
+enum UserRole {
+  USER
+  ADMIN
+}
+
 model User {
   id            String         @id @default(uuid()) @db.Uuid
   // Both stored lowercase so uniqueness is case-insensitive.
   email         String         @unique
   username      String         @unique
   passwordHash  String         @map("password_hash")
+  // ADMIN can manage shows (phase 7). Checked against the database on every
+  // admin request, so granting or revoking takes effect at once.
+  role          UserRole       @default(USER)
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt     DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
   refreshTokens RefreshToken[]

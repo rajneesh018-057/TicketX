@@ -17,7 +17,9 @@
     "race": "node loadtest/race.js",
     "race:payments": "node loadtest/paymentRace.js",
     "race:expiry": "node loadtest/expiryRace.js",
-    "check:consistency": "node scripts/checkConsistency.js"
+    "check:consistency": "node scripts/checkConsistency.js",
+    "admin:grant": "node scripts/setRole.js",
+    "admin:revoke": "node scripts/setRole.js --revoke"
   },
   "engines": {
     "node": ">=20"

@@ -1,6 +1,7 @@
 import { createBrowserRouter } from 'react-router'
-import { GuestOnly, RequireUser } from './auth/guards'
+import { GuestOnly, RequireAdmin, RequireUser } from './auth/guards'
 import { Layout } from './components/Layout'
+import { AdminPage } from './pages/AdminPage'
 import { BookingsPage } from './pages/BookingsPage'
 import { ErrorPage } from './pages/ErrorPage'
 import { LoginPage } from './pages/LoginPage'
@@ -19,6 +20,10 @@ export const router = createBrowserRouter([
       {
         element: <RequireUser />,
         children: [{ path: 'bookings', element: <BookingsPage /> }],
+      },
+      {
+        element: <RequireAdmin />,
+        children: [{ path: 'admin', element: <AdminPage /> }],
       },
       {
         element: <GuestOnly />,

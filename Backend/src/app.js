@@ -8,6 +8,8 @@ const authRouter = require('./routes/auth');
 const showsRouter = require('./routes/shows');
 const bookingsRouter = require('./routes/bookings');
 const webhooksRouter = require('./routes/webhooks');
+const adminRouter = require('./routes/admin');
+const { requireAuth, requireAdmin } = require('./middleware/auth');
 const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
 
 const app = express();
@@ -39,6 +41,7 @@ app.get('/health', async (req, res) => {
 
 app.use('/api/auth', authRouter);
 app.use('/api/shows', showsRouter);
+app.use('/api/admin', requireAuth, requireAdmin, adminRouter);
 app.use('/api/bookings', bookingsRouter);
 
 app.use(notFoundHandler);

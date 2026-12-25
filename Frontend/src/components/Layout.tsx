@@ -1,9 +1,12 @@
 import { Link, NavLink, Outlet, ScrollRestoration } from 'react-router'
+import { useSession } from '../auth/session'
 import { AccountMenu } from './AccountMenu'
 import { ApiStatus } from './ApiStatus'
 import { navLink } from './navLink'
 
 export function Layout() {
+  const session = useSession()
+  const isAdmin = session.status === 'user' && session.user.role === 'ADMIN'
   return (
     <div className="mx-auto flex min-h-dvh max-w-5xl flex-col px-4 sm:px-6">
       <a
@@ -23,6 +26,11 @@ export function Layout() {
           <NavLink to="/bookings" className={navLink}>
             My bookings
           </NavLink>
+          {isAdmin && (
+            <NavLink to="/admin" className={navLink}>
+              Admin
+            </NavLink>
+          )}
         </nav>
         <div className="ml-auto">
           <AccountMenu />

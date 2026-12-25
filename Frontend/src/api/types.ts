@@ -5,6 +5,8 @@ export type User = {
   id: string
   email: string
   username: string
+  /** ADMIN can manage shows. The server checks it again on every admin request. */
+  role: 'USER' | 'ADMIN'
   createdAt: string
 }
 

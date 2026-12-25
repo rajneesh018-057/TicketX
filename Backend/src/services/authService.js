@@ -33,7 +33,7 @@ const invalidCredentials = () => new AppError(401, 'INVALID_CREDENTIALS', 'Inval
 const invalidRefresh = (message = 'Please log in again') => new AppError(401, 'INVALID_REFRESH_TOKEN', message);
 
 function toUserView(user) {
-  return { id: user.id, email: user.email, username: user.username, createdAt: user.createdAt };
+  return { id: user.id, email: user.email, username: user.username, role: user.role, createdAt: user.createdAt };
 }
 
 // Used when a login names a user that does not exist, so the response takes

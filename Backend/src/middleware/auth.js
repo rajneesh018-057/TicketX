@@ -1,4 +1,5 @@
 const { verifyAccessToken } = require('../services/authService');
+const { prisma } = require('../db/prisma');
 const { AppError } = require('../utils/errors');
 
 /**
@@ -20,4 +21,20 @@ function requireAuth(req, res, next) {
   }
 }
 
-module.exports = { requireAuth };
+/**
+ * After requireAuth: only admins get through. The role is read from the
+ * database, not the access token, so revoking admin takes effect at once
+ * rather than when the token expires.
+ */
+async function requireAdmin(req, res, next) {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { role: true } });
+    if (user?.role !== 'ADMIN') return next(new AppError(403, 'FORBIDDEN', 'Only admins can do this'));
+    req.user.role = 'ADMIN';
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { requireAuth, requireAdmin };
