@@ -1,23 +1,69 @@
 # TicketX
 
-A high-concurrency ticket booking system (BookMyShow-style), built phase by phase.
+A movie ticket booking system built for many people trying to buy the same seat at once: live seat maps, Redis seat locks, and Razorpay payments with refunds. **Live demo: [ticketx-web.onrender.com](https://ticketx-web.onrender.com)** (test mode, no real money; the free server may take a minute to wake up).
 
-| Phase | Status | What it adds |
-|-------|--------|--------------|
-| 1 Base                 | ✅ done | Express API, Prisma + Supabase Postgres, shows and seat map (read-only) |
-| Auth                   | ✅ done | Register / login with email or username, JWT access + rotating refresh tokens |
-| 2 Booking (DB only)    | ✅ done | Hold seats; the database prevents double booking |
-| 3 Redis seat locks     | ✅ done | Atomic Redis locks, race test with many concurrent users |
-| Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
-| 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
-| 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
-| 6 Expiry + consistency | ✅ done | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair, expiry race test |
-| 7 Admin                | ✅ done | Admin role and pages: create, edit and cancel shows (cancelling refunds every paid booking), sales per show, movie posters from TMDB, show photos in Supabase Storage |
+![Two browser windows on the same show. In window 1 Asha picks seats D5 and D6 and holds them; in window 2 they turn to "on hold" at once. Asha pays, and in window 2 they turn grey: booked.](docs/demo.gif)
 
-## Stack
+## Architecture
 
-Node.js 20+, Express 5, Prisma 7 (with `@prisma/adapter-pg`), PostgreSQL on Supabase,
-Redis 7 (ioredis) in Docker. Frontend: React 19, TypeScript, Vite, Tailwind CSS 4.
+```mermaid
+flowchart LR
+  browser["Browser<br/>React app"]
+  web["nginx<br/>serves the app,<br/>forwards /api and /socket.io"]
+  api["API servers<br/>Node.js + Express<br/>one or more"]
+  pg[("PostgreSQL<br/>Supabase")]
+  redis[("Redis<br/>seat locks,<br/>Socket.IO pub/sub")]
+  rzp["Razorpay"]
+
+  browser -- "HTTPS: shows, holds, payments" --> web
+  browser <-. "Socket.IO: live seat updates" .-> web
+  web --> api
+  api -- "bookings and payments<br/>(source of truth)" --> pg
+  api -- "seat locks, events<br/>shared between servers" --> redis
+  browser -- "pays in Checkout" --> rzp
+  api -- "verify, capture, refund" --> rzp
+  rzp -- "webhooks" --> api
+```
+
+- **API servers** keep no state of their own, so you can run several. Socket.IO events go through Redis, so a seat held through one server shows up live for people connected to another.
+- **Background jobs** run in every server: they release holds that ran out, settle payments whose reply was lost (by asking Razorpay), retry refunds, and check the data for problems.
+- **Razorpay** is asked directly before a booking is confirmed. The webhook is the backup for a customer who closed the tab mid-payment.
+
+## How double booking is prevented
+
+Two layers: a fast check turns most people away, and the database has the final word.
+
+1. **Redis lock first.** Holding seats runs one Lua script in Redis. It checks every seat's key (`seatlock:{show:<id>}:<seatId>`) and, only if all are free, sets them all with an expiry equal to the hold (5 minutes). Lua scripts run atomically, so when 300 people press Hold on the same seat, one gets the lock and the other 299 are refused in about a millisecond, without touching the database. Only the lock's owner can release it.
+2. **The database decides.** The winner's booking is written in a transaction, and a partial unique index allows at most one active booking per seat:
+   ```sql
+   CREATE UNIQUE INDEX booking_seats_one_active_per_seat ON booking_seats (seat_id) WHERE active;
+   ```
+   Even if Redis gave a wrong answer (a lock expired early or was wiped), Postgres refuses the second booking and that user gets `409 SEAT_UNAVAILABLE`. When the database refuses, the Redis lock is released again.
+3. **When Redis is down,** seat locking is skipped: if Redis isn't connected or doesn't answer within 1 second, requests go straight to the database, which is still correct, only slower. `/health` reports `"redis": "down"`, the server reconnects by itself, and once Redis is back, browsers are told to reload their seat maps, since live updates sent in the meantime may have been missed.
+
+Paying is guarded the same way. The booking row is locked while a payment confirms it, so a payment and a cancel can't both win. Money that arrives for a booking that can no longer be confirmed is refunded automatically.
+
+## Race-test results
+
+`npm run race` sends every hold request for one seat at the same moment, then checks that the database holds exactly one active booking for it. These runs used local Postgres and Redis in Docker, with the same server and data, Redis seat locks off and then on:
+
+| Users at once | Redis locks | Winners | p50 | p95 | Throughput |
+|--------------:|:-----------:|--------:|----:|----:|-----------:|
+| 100 | off | 1 | 2.63 s | 2.69 s | 36.8 req/s |
+| 100 | on | **1** | **0.84 s** | **0.93 s** | **101.1 req/s** |
+| 300 | off | 1 | 5.43 s | 5.69 s | 51.6 req/s |
+| 300 | on | **1** | **1.57 s** | **1.78 s** | **159.5 req/s** |
+
+Exactly one winner in every run, with or without Redis, and about 3 times faster with it. Against Supabase without Redis, 300 users took 43.9 s (see [Race test](#race-test)).
+
+Two more race tests fire payments, cancels, releases and expiry sweeps at the same moment, across 10 scenarios ([payments](#payment-race-test), [expiry](#expiry-race-test)). In every run: no money lost or taken twice, every refund recorded, and no seat ever in two bookings.
+
+## Tech stack
+
+- **Backend:** Node.js 20+, Express 5, Prisma 7 (`@prisma/adapter-pg`), PostgreSQL on Supabase, Redis 7 (ioredis), Socket.IO with a Redis adapter, Razorpay; argon2id passwords, JWT access tokens and rotating refresh cookies
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS 4, React Router, Socket.IO client
+- **Admin extras:** TMDB for movie posters, Supabase Storage for uploaded photos
+- **Running it:** Docker (nginx serves the frontend), deployed on Render from `render.yaml`
 
 ## Setup
 
@@ -63,6 +109,22 @@ In Supabase: **Connect** (top bar) → **ORMs** → **Prisma**.
 
 - `DATABASE_URL`: transaction pooler, port **6543**. The API server uses it.
 - `DIRECT_URL`: session pooler, port **5432**. Prisma migrations use it, and they don't work through the 6543 pooler.
+
+## Build phases
+
+Built one phase at a time. The sections below explain each part.
+
+| Phase | Status | What it adds |
+|-------|--------|--------------|
+| 1 Base                 | ✅ done | Express API, Prisma + Supabase Postgres, shows and seat map (read-only) |
+| Auth                   | ✅ done | Register / login with email or username, JWT access + rotating refresh tokens |
+| 2 Booking (DB only)    | ✅ done | Hold seats; the database prevents double booking |
+| 3 Redis seat locks     | ✅ done | Atomic Redis locks, race test with many concurrent users |
+| Frontend               | ✅ done  | React app: auth, shows, seat map, my bookings |
+| 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
+| 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
+| 6 Expiry + consistency | ✅ done | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair, expiry race test |
+| 7 Admin                | ✅ done | Admin role and pages: create, edit and cancel shows (cancelling refunds every paid booking), sales per show, movie posters from TMDB, show photos in Supabase Storage |
 
 ## API
 
