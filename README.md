@@ -12,7 +12,7 @@ A high-concurrency ticket booking system (BookMyShow-style), built phase by phas
 | 4 WebSockets           | ✅ done | Live seat updates with Socket.IO |
 | 5 Payments             | ✅ done | Razorpay checkout, simulated gateway for tests, idempotency keys, refunds, payment race test |
 | 6 Expiry + consistency | ✅ done | Unpaid holds released automatically, payments left open settled with the gateway, Razorpay webhook, consistency check and repair, expiry race test |
-| 7 Admin                | 🟡 6 of 7 | Admin role, show photos in Supabase Storage, movie posters from TMDB, create / edit / cancel shows with sales, admin pages; next: final checks and deploy |
+| 7 Admin                | ✅ done | Admin role and pages: create, edit and cancel shows (cancelling refunds every paid booking), sales per show, movie posters from TMDB, show photos in Supabase Storage |
 
 ## Stack
 
@@ -300,9 +300,14 @@ Under Compose, the backend reads `Backend/.env` and overrides a few settings for
    - `DIRECT_URL`: Supabase session pooler, port 5432
    - `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`: test keys
    - `RAZORPAY_WEBHOOK_SECRET`: may stay empty, and then the webhook answers 503.
+   - `TMDB_API_KEY`: movie search and posters on the admin pages (themoviedb.org > Settings > API). Empty: movie search answers 503.
+   - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: photo uploads (Supabase > Project Settings > API). Empty: uploads answer 503; TMDB pictures still work.
+
+   Paste values without quotes: Render keeps them as part of the value.
 
    `JWT_ACCESS_SECRET` is generated for you.
-3. When it's live, open `https://ticketx-web.onrender.com`. If Render chose different URLs, set `BACKEND_URL` on ticketx-web and `CORS_ORIGIN` on ticketx-api to match.
+3. When it's live, open `https://ticketx-web.onrender.com`. To manage shows, sign up there, run `npm run admin:grant -- <username>` (with `.env` pointing at Supabase), then log in again: the **Admin** link appears.
+4. If Render chose different URLs, set `BACKEND_URL` on ticketx-web and `CORS_ORIGIN` on ticketx-api to match.
 
 On the free plan:
 - **Spin-down:** a service spins down after 15 minutes without traffic, and the first request after that takes about a minute.
