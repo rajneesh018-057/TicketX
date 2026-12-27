@@ -18,9 +18,9 @@ async function main() {
   const server = http.createServer(app);
   // Live seat updates (Socket.IO) share the API's port.
   initRealtime(server);
-  server.listen(config.port, () => {
-    console.log(`[ticketx] listening on http://localhost:${config.port}`);
-  });
+ server.listen(config.port, "0.0.0.0", () => {
+  console.log(`[ticketx] listening on 0.0.0.0:${config.port}`);
+});
   // Finishes refunds that Razorpay couldn't take at the time (every minute).
   const stopRefundRetries = startRefundRetries();
   // Releases holds that ran out without being paid (every 15 s).
